@@ -176,10 +176,10 @@ function start(renderer: THREE.WebGLRenderer) {
         stage.update(Math.min(1, p), 0);
         stage.shadowLight.shadow.needsUpdate = true;
         picture.warm(stage, camera);
+        drawn = -1; // 「掰开」和「天亮」共用影子，刚才可能改掉了正在显示的那一幕：下一帧重画
         await nextFrame();
       }
       stages[name] = stage;
-      drawn = -1;
     }
     settled = performance.now();
     picture.timing = true;

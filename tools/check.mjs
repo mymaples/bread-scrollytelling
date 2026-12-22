@@ -209,6 +209,48 @@ await tab.close();
   await saver.close();
 }
 
+// 「掰开」和「天亮」共用一个场景：停在一幕刷新，后台准备另一幕时会改共用的影子，正在显示的画面不能跟着错
+for (const [name, at] of [['掰开', 13], ['天亮', 17]]) {
+  const v = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 0.5, reducedMotion: 'reduce' }); // 定住热气、颗粒和清晰度，只剩影子会变
+  await v.addInitScript(() => {
+    const W = 160, H = 90, small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+    const seen = (window.seen = { frames: new Map(), shadows: 0 });
+    const viewport = WebGL2RenderingContext.prototype.viewport;
+    WebGL2RenderingContext.prototype.viewport = function (x, y, w, h) { if (w === 1024 && h === 1024) seen.shadows++; return viewport.call(this, x, y, w, h); }; // 只有影子贴图是 1024×1024
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (done) => raf((t) => {
+      done(t);
+      if (seen.done || !document.documentElement?.classList.contains('ready')) return;
+      small.clearRect(0, 0, W, H);
+      small.drawImage(document.querySelector('#scene'), 0, 0, W, H);
+      const { data } = small.getImageData(0, 0, W, H);
+      if (data[3]) seen.frames.set(t, data); // 透明 = 这一帧还没画；同一帧有几个回调，只留最后一次
+    });
+  });
+  await v.goto(URL);
+  await v.evaluate((y) => scrollTo(0, y), (await bottom(v)) * at / SCREENS);
+  await v.waitForTimeout(300);
+  await v.reload();
+  await settled(v);
+  await v.waitForTimeout(500);
+  const { wrong, total, most } = await v.evaluate(() => {
+    window.seen.done = true;
+    const all = [...window.seen.frames.values()], last = all.at(-1); // 全部就绪后的画面是对的，逐帧和它比
+    const off = all.map((f) => { let n = 0; for (let i = 0; i < f.length; i += 4) if (Math.max(...[0, 1, 2].map((k) => Math.abs(f[i + k] - last[i + k]))) > 8) n++; return (n * 400) / f.length; });
+    return { wrong: off.filter((o) => o > 0.05).length, total: all.length, most: Math.max(...off) };
+  });
+  check(`停在「${name}」刷新，影子一直是对的`, total > 40 && wrong === 0, `${total} 帧里错 ${wrong} 帧，最多影响 ${most.toFixed(1)}% 的像素`);
+  const shadows = () => v.evaluate(() => window.seen.shadows);
+  const still = await shadows();
+  await v.waitForTimeout(1000);
+  const idle = (await shadows()) - still;
+  await v.evaluate(() => scrollBy(0, 100));
+  await v.waitForTimeout(300);
+  const moved = (await shadows()) - still - idle;
+  check(`「${name}」静止时不重画影子，滚动时才画`, idle === 0 && moved > 0, `静止 1 秒 ${idle} 次，滚一下 ${moved} 次`);
+  await v.close();
+}
+
 for (const [name, breakIt] of [
   ['着色器编译失败', () => {
     const get = WebGL2RenderingContext.prototype.getProgramParameter;
