@@ -18,7 +18,6 @@ const pinned = (() => {
 })();
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const root = document.documentElement;
-root.classList.add('running'); // 告诉 index.html 里的兜底脚本：不用换成静态图
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const track = document.querySelector<HTMLElement>('#track')!;
 const clock = document.querySelector<HTMLElement>('#clock')!;
@@ -200,6 +199,8 @@ function start(renderer: THREE.WebGLRenderer) {
   const { name, local } = sceneAt(goal());
   showText(name, local);
 }
+// 告诉 index.html 里的兜底脚本：不用换成静态图。放在这里，前面报错由它接住，后面报错由下面的 catch 接住；再往后挪到 await 之后就来不及了
+root.classList.add('running');
 await nextFrame();
 await nextFrame();
 try {
