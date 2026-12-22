@@ -1,0 +1,302 @@
+<!doctype html>
+<!-- 一次性小样：只验证「进炉上色」够不够馋。不是正式代码。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小样 · 进炉上色</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box;margin:0}
+  body{background:#0a0504;color:#f6e6cf;font-family:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif}
+  #track{height:700vh;position:relative}
+  #stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .cap{position:absolute;left:clamp(20px,6vw,96px);bottom:clamp(84px,15vh,150px);max-width:min(20em,82vw);opacity:0;will-change:opacity,transform;text-shadow:0 1px 24px #000c}
+  .cap h2{white-space:nowrap;font-size:clamp(30px,4.4vw,62px);line-height:1.18;font-weight:600}
+  .cap p{margin-top:.8em;font-size:clamp(15px,1.15vw,18px);line-height:1.8;color:#e3cbaa}
+  #clock{position:absolute;right:clamp(20px,6vw,96px);bottom:clamp(28px,6vh,56px);font:500 15px/1.5 ui-sans-serif,system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;color:#e3cbaa;text-shadow:0 1px 12px #000}
+  #err{position:absolute;inset:0;display:none;place-items:center;padding:24px;text-align:center}
+</style>
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<main id="track"><div id="stage">
+  <canvas id="c" aria-label="炉膛里的一只面包，随着滚动膨胀、裂开、上色"></canvas>
+  <section class="cap" data-a="-1" data-b=".17"><h2>进炉</h2><p>炉门合上。它现在还是一团又白又软的面。</p></section>
+  <section class="cap" data-a=".23" data-b=".43"><h2>最后一次长大</h2><p>热气从里面往外顶，割口慢慢张开。</p></section>
+  <section class="cap" data-a=".50" data-b=".71"><h2>开始变香</h2><p>边缘先黄，然后是整个表面。香味就是这时候出来的。</p></section>
+  <section class="cap" data-a=".80" data-b="2"><h2>再等一分钟</h2><p>等到翘起来的那道边，颜色深得像焦糖。</p></section>
+  <div id="clock" aria-hidden="true"></div>
+  <div id="err">这个浏览器打不开 3D 画面，请换一个较新的浏览器。</div>
+</div></main>
+
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+
+const fixed = new URLSearchParams(location.search).get('p');   // ?p=0.5 定格，方便截图
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const canvas = document.getElementById('c');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({canvas, antialias:false, powerPreference:'high-performance'}); }
+catch(e){ document.getElementById('err').style.display='grid'; throw e; }
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070302);
+const cam = new THREE.PerspectiveCamera(32,1,.1,40);
+
+// 预计算的可平铺梯度噪声（128³，周期 16 格）
+const noiseTex=(()=>{const S=128,C=16,K=S/C,G=new Float32Array(C*C*C*3);let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+  for(let i=0;i<C*C*C;i++){const z=rnd()*2-1,a=rnd()*6.28318,q=Math.sqrt(1-z*z);G[i*3]=q*Math.cos(a);G[i*3+1]=q*Math.sin(a);G[i*3+2]=z;}
+  const D=new Uint16Array(S*S*S),I=[],F=[],W=[];for(let i=0;i<S;i++){I[i]=Math.floor(i/K);F[i]=i/K-I[i];const f=F[i];W[i]=f*f*f*(f*(f*6-15)+10);}
+  const g=(x,y,z,a,b,c)=>{const i=((z%C)*C*C+(y%C)*C+(x%C))*3;return G[i]*a+G[i+1]*b+G[i+2]*c;};
+  const half=THREE.DataUtils.toHalfFloat,l=(p,q,k)=>p+(q-p)*k;let o=0;
+  for(let z=0;z<S;z++)for(let y=0;y<S;y++)for(let x=0;x<S;x++){const X=I[x],Y=I[y],Z=I[z],a=F[x],b=F[y],c=F[z],u=W[x],v=W[y],w=W[z];
+    const n=l(l(l(g(X,Y,Z,a,b,c),g(X+1,Y,Z,a-1,b,c),u),l(g(X,Y+1,Z,a,b-1,c),g(X+1,Y+1,Z,a-1,b-1,c),u),v),
+              l(l(g(X,Y,Z+1,a,b,c-1),g(X+1,Y,Z+1,a-1,b,c-1),u),l(g(X,Y+1,Z+1,a,b-1,c-1),g(X+1,Y+1,Z+1,a-1,b-1,c-1),u),v),w);
+    D[o++]=half(Math.max(-1,Math.min(1,n*1.7)));}
+  const T=new THREE.Data3DTexture(D,S,S,S);T.format=THREE.RedFormat;T.type=THREE.HalfFloatType;T.minFilter=T.magFilter=THREE.LinearFilter;
+  T.wrapS=T.wrapT=T.wrapR=THREE.RepeatWrapping;T.needsUpdate=true;return T;})();
+
+const U = {uN:{value:noiseTex},uRise:{value:0},uOpen:{value:0},uBake:{value:0},uCrust:{value:0},uTime:{value:0},uFire:{value:1}};
+
+const NOISE = /*glsl*/`
+uniform highp sampler3D uN;
+float sq(float x){return x*x;}
+float vn(vec3 p){return texture(uN,p/16.+.5/128.).r;}
+float h13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float vs(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);
+ return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
+            mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z)*2.-1.;}
+float fbm(vec3 p){return vn(p)*.5+vn(p*2.03+7.)*.25+vn(p*4.1+3.)*.125+vn(p*8.3+11.)*.0625;}
+`;
+
+// ---------- 面包的形状：方向 d → 表面上的点 ----------
+const LOAF = NOISE + /*glsl*/`
+uniform float uRise,uOpen,uBake,uCrust;
+void score(vec3 d,out float s,out float w,out float env,out float inside){
+  float c=.25-.26*d.x*d.x+.02*vs(vec3(d.x*5.,1.,3.))+.006*vn(vec3(d.x*21.,1.,3.));
+  s=d.z-c;
+  env=pow(max(0.,1.-sq(d.x/.86)),.6)*smoothstep(.05,.35,d.y);
+  w=max(env*mix(.022,.43,uOpen)*(1.+.16*vs(vec3(d.x*4.,9.,0.))+.07*vn(vec3(d.x*15.,9.,0.))),1e-3);
+  inside=smoothstep(-.012,.012,s)*(1.-smoothstep(w-.022,w+.006,s))*smoothstep(.02,.2,env);
+}
+float crackle(vec3 d){float a=vn(d*8.5+.5*vn(d*15.)+3.);return (1.-smoothstep(.0,.13,abs(a)))*smoothstep(.15,.65,vn(d*4.+6.));}
+float relief(vec3 d){
+  float s,w,env,ins; score(d,s,w,env,ins);
+  float lip=exp(-s*s/.006)*env*uOpen*(.062+.022*vs(vec3(d.x*6.,4.,2.))+.010*vn(vec3(d.x*24.,4.,2.)));
+  float k=clamp(s/w,0.,1.);
+  float inner=env*mix(-mix(.03,.085,uOpen),0.,smoothstep(0.,.75,k))+env*uOpen*.035*sin(3.1416*k);
+  inner+=ins*uOpen*(.020*vn(vec3(d.x*17.,s*6.,5.))+.011*vn(d*33.)+.005*vn(d*71.));
+  inner+=.010*exp(-sq((s-w)/.018))*env*uOpen;
+  float h=mix(lip,inner,smoothstep(-.016,.016,s));
+  float skin=(1.-ins)*smoothstep(-.45,0.,d.y);
+  h+=.050*vs(d*1.9+2.)+.012*vn(d*5.2);
+  h+=skin*mix(.0011,.0026,uCrust)*sin(acos(clamp(d.y,-1.,1.))*46.+vn(d*3.)*1.2);
+  h+=skin*uCrust*(.0052*smoothstep(.12,.7,vn(d*21.))+.0022*vn(d*47.)-.0022*crackle(d));
+  h+=skin*mix(.0003,.0010,uCrust)*vn(d*95.);
+  return h;
+}
+vec3 surf(vec3 d){
+  float H=mix(.56,.90,uRise),B=.24;
+  vec3 R=vec3(mix(1.40,1.36,uRise),d.y>0.?H:B,mix(1.02,.98,uRise));
+  vec3 p=d*R;
+  p+=normalize(d/R)*relief(d);
+  p.y=max(p.y,-.12)+.12;
+  return p;
+}`;
+
+const loafGeo = (()=>{ // 均匀的立方体球
+  const g=new THREE.BoxGeometry(2,2,2,128,128,128),a=g.attributes.position,v=new THREE.Vector3();
+  for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i);
+    v.set(Math.tan(v.x*Math.PI/4),Math.tan(v.y*Math.PI/4),Math.tan(v.z*Math.PI/4)).normalize();a.setXYZ(i,v.x,v.y,v.z);}
+  return g;})();
+const displace = sh=>{
+  Object.assign(sh.uniforms,U);
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vD;\n'+LOAF)
+    .replace('#include <begin_vertex>','vD=normalize(position); vec3 transformed=surf(vD);');
+};
+const loafMat = new THREE.MeshPhysicalMaterial({roughness:.6,specularIntensity:.6});
+loafMat.onBeforeCompile = sh=>{
+  displace(sh);
+  sh.fragmentShader=sh.fragmentShader
+  .replace('#include <common>','#include <common>\nvarying vec3 vD;\nuniform mat3 normalMatrix;\n'+LOAF+/*glsl*/`
+  vec3 lin(vec3 c){return pow(c,vec3(2.2));}
+  vec3 ramp(float b){
+    vec3 c=lin(vec3(.925,.865,.755));
+    c=mix(c,lin(vec3(.925,.775,.530)),smoothstep(.04,.26,b));
+    c=mix(c,lin(vec3(.850,.560,.235)),smoothstep(.22,.48,b));
+    c=mix(c,lin(vec3(.720,.425,.150)),smoothstep(.44,.70,b));
+    c=mix(c,lin(vec3(.520,.270,.095)),smoothstep(.66,.92,b));
+    c=mix(c,lin(vec3(.235,.115,.055)),smoothstep(.90,1.18,b));
+    return c;}
+  float gFlour,gIn,gB,gAO;`)
+  .replace('#include <color_fragment>',/*glsl*/`
+  vec3 d=normalize(vD); float s,w,env; score(d,s,w,env,gIn);
+  float lip=exp(-s*s/.0022)*env*(1.-smoothstep(-.004,.010,s));
+  float n1=fbm(d*3.1+5.),n2=vn(d*21.),n3=vn(d*57.),ck=crackle(d)*uCrust;
+  float ex=.60+.22*smoothstep(-.1,.8,d.y)+.50*lip*uOpen+.34*n1+.12*smoothstep(.1,.7,n2)+.05*n3;
+  ex-=.20*(1.-smoothstep(-.4,.2,d.y));
+  float k=clamp(s/w,0.,1.);
+  float exIn=.34+.22*k+.22*vn(vec3(d.x*17.,s*6.,5.))+.16*vn(d*33.)+.08*n3;
+  gB=uBake*mix(ex,exIn,gIn)*1.08;
+  float wall=smoothstep(-.013,-.005,s)*(1.-smoothstep(.012,.026,s))*env*uOpen;
+  gB=mix(gB,uBake*mix(.80,.50,smoothstep(-.012,.012,s)),wall);
+  vec3 col=ramp(gB);
+  col=mix(col,col*vec3(.50,.40,.34),ck*.22*(1.-gIn));
+  float ring=smoothstep(-.1,.95,sin(acos(clamp(d.y,-1.,1.))*46.+vn(d*3.)*1.2));
+  float dust=smoothstep(-.22,.50,.8*fbm(d*5.)+.40*vn(d*29.)+.38*vn(d*83.)+.1);
+  gFlour=(1.-gIn)*(.10+.90*ring)*dust*smoothstep(-.35,.2,d.y)*(1.-lip*.9)*(1.-.6*ck)*mix(.55,.66,uBake);
+  col=mix(col,lin(mix(vec3(.96,.93,.87),vec3(.90,.80,.66),uBake)),gFlour);
+  gAO=mix(1.,mix(.42,1.,smoothstep(0.,.45,k)),gIn*uOpen)*mix(.10,1.,smoothstep(-.42,.12,d.y))*(1.-.35*wall);
+  diffuseColor.rgb=col*gAO;`)
+  .replace('#include <roughnessmap_fragment>',/*glsl*/`
+  float roughnessFactor=mix(mix(.66,.50,smoothstep(.35,.85,gB)),.95,max(gFlour,gIn*.6))+.08*n2;`)
+  .replace('#include <normal_fragment_maps>',/*glsl*/`
+  {vec3 t1=normalize(cross(d,abs(d.y)<.9?vec3(0,1,0):vec3(1,0,0))),t2=cross(d,t1);
+   float e=clamp(length(fwidth(d))*.7,.0016,.012);
+   vec3 o=surf(d),a=surf(normalize(d+t1*e))-o,b=surf(normalize(d+t2*e))-o;
+   normal=normalize(normalMatrix*cross(a,b));}`)
+  .replace('#include <emissivemap_fragment>',/*glsl*/`
+  {float nv=1.-saturate(dot(normal,normalize(vViewPosition)));
+   totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.55,.28)*(.05+.22*nv*nv)*(1.-.7*uBake);}`);
+};
+const loaf=new THREE.Mesh(loafGeo,loafMat);
+loaf.castShadow=loaf.receiveShadow=true; loaf.frustumCulled=false; loaf.rotation.y=-.16;
+loaf.customDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+loaf.customDepthMaterial.onBeforeCompile=displace;
+scene.add(loaf);
+
+// ---------- 炉膛 ----------
+const brick = (scale,flour)=>{const m=new THREE.MeshStandardMaterial({side:flour===null?THREE.BackSide:THREE.FrontSide,roughness:.95});
+  m.onBeforeCompile=sh=>{ sh.uniforms.uN=U.uN;
+    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vB;').replace('#include <begin_vertex>','#include <begin_vertex>\nvB=uv;');
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vB;\n'+NOISE)
+    .replace('#include <color_fragment>',`
+      vec2 q=vB*vec2(${scale[0].toFixed(1)},${scale[1].toFixed(1)}); q.x+=.5*mod(floor(q.y),2.);
+      vec2 id=floor(q),f=fract(q); vec2 e=min(f,1.-f)*vec2(1.,.55);
+      float n=fbm(vec3(vB*38.,1.)),m=smoothstep(-.02,${flour?'.05':'.16'},min(e.x,e.y)+n*.03);
+      vec3 c=mix(vec3(.12,.075,.05),vec3(.20,.125,.08),h13(vec3(id,2.)))*(.8+.9*n);
+      c*=mix(${flour?'.45':'.55'},1.,m);
+      ${flour?`vec2 g=(vB-.5)*14.; float r=length(g*vec2(.62,.9));
+      float fl=(1.-smoothstep(.75,1.9,r+.8*fbm(vec3(g*1.6,4.))))*smoothstep(-.15,.75,.6*vn(vec3(g*19.,1.))+.7*vn(vec3(g*47.,3.))+fbm(vec3(g*4.,2.)));
+      c=mix(c,vec3(.62,.53,.41),fl*.5); c*=mix(.12,1.,smoothstep(.62,1.25,r));`:''}
+      diffuseColor.rgb=c;`)
+    .replace('#include <roughnessmap_fragment>','float roughnessFactor=.92;');
+  }; m.customProgramCacheKey=()=>'brick'+scale+flour; return m;};
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(14,14),brick([7,9],true));
+floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; scene.add(floor);
+const vault=new THREE.Mesh(new THREE.CylinderGeometry(3.6,3.6,12,64,1,true,-Math.PI/2,Math.PI),brick([30,14],null));
+vault.rotation.x=-Math.PI/2; vault.scale.z=.78; vault.position.z=1; scene.add(vault);
+const back=new THREE.Mesh(new THREE.PlaneGeometry(9,5),brick([13,15],false)); back.position.set(0,2,-4.2); scene.add(back);
+
+// 火焰与炭
+const flameMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:U,
+  vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:NOISE+`varying vec2 v;uniform float uTime,uFire;void main(){
+    vec2 p=vec2((v.x-.5)*5.,v.y*2.6); float t=uTime;
+    float n=fbm(vec3(p.x*1.7+.25*vn(vec3(p*1.5,t)),p.y*1.1-t*1.5,t*.35))*1.5;
+    float body=1.-abs(v.x-.5)*2.; float top=(.40+.5*fbm(vec3(p.x*1.1,t*.5,8.)))*smoothstep(0.,.45,body);
+    float f=smoothstep(0.,.42,top*1.25-v.y+n*.26)*smoothstep(0.,.05,v.y+.03);
+    float core=smoothstep(.25,1.,f)*(1.-smoothstep(.0,.55,v.y));
+    vec3 c=mix(vec3(1.,.17,.02),vec3(1.,.55,.13),core);
+    gl_FragColor=vec4(c*f*(.9+2.2*core)*uFire*smoothstep(0.,.3,body),1.);}`});
+const flames=new THREE.Mesh(new THREE.PlaneGeometry(4.6,2.3),flameMat); flames.position.set(-1.35,1.12,-3.5); scene.add(flames);
+const coalMat=new THREE.ShaderMaterial({uniforms:U,
+  vertexShader:NOISE+`varying vec3 q;varying vec3 nn;varying float h;void main(){vec3 o=instanceMatrix[3].xyz;q=position+o*3.;vec3 p=position*(1.+.30*vn(position*1.6+o*5.)+.10*vn(position*5.+o));
+    vec4 m=instanceMatrix*vec4(p,1.);h=m.y;nn=normalize(mat3(instanceMatrix)*position);gl_Position=projectionMatrix*modelViewMatrix*m;}`,
+  fragmentShader:NOISE+`varying vec3 q;varying vec3 nn;varying float h;uniform float uTime,uFire;void main(){
+    float n=fbm(q*1.8+vec3(0,uTime*.04,0)),cr=1.-smoothstep(0.,.55,abs(vn(q*1.1)));
+    float g=clamp((1.-smoothstep(0.,.45,h))*.62+cr*.30+n*.7-.12+.10*sin(uTime*.8+q.x*2.),0.,1.);
+    vec3 c=mix(vec3(.030,.013,.009)*(1.+1.5*max(nn.y,0.)),vec3(1.05,.13,.015),smoothstep(.10,.85,g));c=mix(c,vec3(2.0,.55,.10),smoothstep(.65,1.1,g));
+    gl_FragColor=vec4(c*uFire,1.);}`});
+const coals=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,7),coalMat,90);
+{const o=new THREE.Object3D();let sd=3;const R=()=>{sd=(sd*48271)%2147483647;return sd/2147483647;};
+ for(let i=0;i<90;i++){const a=R()*6.283,q=Math.sqrt(R()),k=1-q;o.position.set(-1.5+Math.cos(a)*q*1.75,.10+k*.26*R(),-3.35+Math.sin(a)*q*.55);
+  o.rotation.set(R()*6,R()*6,R()*6);const z=.09+.11*R();o.scale.set(z*1.5,z,z);o.updateMatrix();coals.setMatrixAt(i,o.matrix);}}
+coals.frustumCulled=false; scene.add(coals);
+
+// 火星
+const N=70,eg=new THREE.BufferGeometry(),ep=new Float32Array(N*3); for(let i=0;i<N*3;i++)ep[i]=Math.random();
+eg.setAttribute('position',new THREE.BufferAttribute(ep,3));
+const embers=new THREE.Points(eg,new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:U,
+  vertexShader:`uniform float uTime;varying float a;void main(){float l=fract(position.y+uTime*(.05+.07*position.z));
+    vec3 p=vec3(-3.2+position.x*4.+.25*sin(uTime*.8+position.z*40.),.15+l*2.8,-3.3+position.z*3.);
+    a=sin(l*3.1416)*(.35+.65*fract(position.x*37.));vec4 m=modelViewMatrix*vec4(p,1.);gl_PointSize=(6.+10.*fract(position.z*13.))/-m.z*2.;gl_Position=projectionMatrix*m;}`,
+  fragmentShader:`varying float a;void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(vec3(2.2,.7,.15)*(1.-smoothstep(0.,.5,r))*a,1.);}`}));
+embers.frustumCulled=false; scene.add(embers);
+
+// ---------- 灯光 ----------
+const key=new THREE.SpotLight(0xffe9cf,46,14,.62,.95,2); key.position.set(2.9,3.6,1.5); key.target.position.set(0,.3,0);
+key.castShadow=true; key.shadow.mapSize.set(1024,1024); key.shadow.bias=-.0006; key.shadow.normalBias=.02; key.shadow.radius=7; key.shadow.camera.near=1; key.shadow.camera.far=12;
+const fire=new THREE.PointLight(0xff6a1c,20,12,2); fire.position.set(-2.1,1.0,-2.2);
+const side=new THREE.PointLight(0xffa262,7,9,2); side.position.set(-2.6,1.3,2.6);
+scene.add(key,key.target,fire,side);
+{ // 环境反射：暗炉膛里几块暖光
+  const s=new THREE.Scene(); s.background=new THREE.Color(0x0d0604);
+  const P=(c,k,x,y,z,w,h)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:new THREE.Color(c).multiplyScalar(k),side:2}));m.position.set(x,y,z);m.lookAt(0,0,0);s.add(m);};
+  P(0xffd9ac,7,3,5,3,3,2); P(0xff6a20,9,-4,1.2,-4,5,2); P(0xffb070,1.5,0,2,7,9,3);
+  const g=new THREE.PMREMGenerator(renderer); scene.environment=g.fromScene(s,.03).texture; scene.environmentIntensity=.42;
+}
+
+// ---------- 后期 ----------
+const rt=new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType,samples:4});
+const comp=new EffectComposer(renderer,rt);
+comp.addPass(new RenderPass(scene,cam));
+const bloom=new UnrealBloomPass(new THREE.Vector2(4,4),.38,.75,.92); comp.addPass(bloom);
+comp.addPass(new OutputPass());
+const grade=new ShaderPass({uniforms:{tDiffuse:{value:null},t:{value:0}},vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader:`uniform sampler2D tDiffuse;uniform float t;varying vec2 v;void main(){vec3 c=texture2D(tDiffuse,v).rgb;vec2 q=v-.5;
+  c*=1.-smoothstep(.25,.85,length(q*vec2(1.05,1.)))*.75;float g=fract(sin(dot(gl_FragCoord.xy+t,vec2(12.9898,78.233)))*43758.5453)-.5;gl_FragColor=vec4(c+g*.022,1.);}`});
+comp.addPass(grade);
+
+let dpr=Math.min(devicePixelRatio||1,1.75),aspect=1;
+function size(){const w=canvas.clientWidth||innerWidth,h=canvas.clientHeight||innerHeight;aspect=w/h;renderer.setPixelRatio(dpr);renderer.setSize(w,h,false);
+  comp.setPixelRatio(dpr);comp.setSize(w,h);cam.aspect=aspect;cam.fov=aspect<1.2?46:32;cam.updateProjectionMatrix();}
+addEventListener('resize',size); size();
+
+// ---------- 滚动 → 画面 ----------
+const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x);};
+const track=document.getElementById('track'),clock=document.getElementById('clock');
+const caps=[...document.querySelectorAll('.cap')].map(el=>({el,a:+el.dataset.a,b:+el.dataset.b}));
+const target=()=>fixed!==null?+fixed:Math.min(1,Math.max(0,scrollY/(track.offsetHeight-innerHeight)));
+const path=new THREE.CatmullRomCurve3([[.3,1.75,5.7],[.8,1.75,5.0],[.3,2.05,4.5],[-.55,2.15,3.75]].map(a=>new THREE.Vector3(...a)));
+const look=new THREE.CatmullRomCurve3([[-.5,.55,0],[-.5,.52,0],[-.48,.48,0],[-.42,.46,.05]].map(a=>new THREE.Vector3(...a)));
+const tmp=new THREE.Vector3(),lk=new THREE.Vector3();
+function pose(p){
+  U.uRise.value=ss(.06,.52,p); U.uOpen.value=ss(.12,.56,p); U.uCrust.value=ss(.35,.85,p); U.uBake.value=ss(.17,1.02,p);
+  path.getPoint(p,tmp); look.getPoint(p,lk);
+  if(aspect<1.2){lk.x=0;tmp.sub(lk).setLength(Math.max(tmp.length(),(1.62-.17*p)/(aspect*Math.tan(cam.fov*Math.PI/360))));lk.y-=.45;tmp.add(lk);}
+  cam.position.copy(tmp); cam.lookAt(lk);
+  for(const c of caps){const o=ss(c.a,c.a+.05,p)*(1-ss(c.b-.04,c.b,p));c.el.style.opacity=o;c.el.style.transform=calm?'':`translateY(${(1-o)*14}px)`;}
+  clock.textContent=`第 ${Math.round(p*42)} 分钟　${Math.round(250-ss(.3,.6,p)*20)}°C`;
+}
+key.shadow.autoUpdate=false; let drawn=-1;
+let cur=target(),last=performance.now(),slow=0,n=0;
+function frame(now){
+  const dt=Math.max(0,Math.min(.1,(now-last)/1000)); slow+=now-last; last=now;
+  if(++n===45){const avg=slow/45; window.__ms=avg; if(avg>24&&dpr>.8&&fixed===null){dpr=Math.max(.8,dpr*.8);size();} n=0;slow=0;} // 跟不上就降清晰度
+  cur+=(target()-cur)*(1-Math.exp(-dt*7));
+  const t=now/1000; U.uTime.value=calm?3:t; grade.uniforms.t.value=calm?0:(n*7.13);
+  const fl=calm?1:1+.10*Math.sin(t*7.3)+.07*Math.sin(t*13.1+1)+.05*Math.sin(t*23.7);
+  U.uFire.value=fl; fire.intensity=(20-6*ss(.5,1,cur))*fl; side.intensity=7*fl;
+  pose(cur); key.intensity=44+34*ss(.45,1,cur);
+  if(Math.abs(cur-drawn)>2e-4){key.shadow.needsUpdate=true;drawn=cur;}
+  comp.render(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

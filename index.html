@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>四点</title>
+  <meta name="description" content="一只面包的诞生：往下滚，看它醒发、进炉、上色、出炉，再把它掰开。">
+  <meta name="theme-color" content="#0c0a0a">
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/serif-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/src/style.css">
+  <noscript><style>#stage{position:static;height:auto}#track{height:auto}canvas,#clock,#again{display:none}.cap{position:static;opacity:1;margin:20vh auto}.cap .still{display:block}</style></noscript>
+</head>
+<body>
+  <main id="track">
+    <div id="stage">
+      <canvas id="scene" role="img" aria-label="凌晨的木台上，冷光里落着面粉，一团面慢慢鼓起，被划了一刀；随着滚动，炉膛里的它鼓起、裂开、烤成焦糖色；清晨的木台上，它被掰开，冒出热气，露出湿润多孔的内瓤；最后晨光铺满木台"></canvas>
+      <section class="cap" data-scene="bench" data-from="-1" data-to="0.19">
+        <img class="still" src="/stills/flour.webp" width="1280" height="720" loading="lazy" alt="漆黑里一束冷光，面粉落在木台上">
+        <h1 tabindex="-1">四点</h1>
+        <p>城市还在睡，有一只面包已经醒了。</p>
+      </section>
+      <section class="cap" data-scene="bench" data-from="0.42" data-to="0.66">
+        <img class="still" src="/stills/proof.webp" width="1280" height="720" loading="lazy" alt="木台上一团发得圆鼓鼓的白面团">
+        <h2>别催它</h2>
+        <p>面团长大，靠的是时间，不是力气。</p>
+      </section>
+      <section class="cap" data-scene="bench" data-from="0.72" data-to="0.92">
+        <img class="still" src="/stills/score.webp" width="1280" height="720" loading="lazy" alt="刀片划过面团，留下一道口子">
+        <h2>只划一刀</h2>
+        <p>给它留一条路，它会自己打开。</p>
+      </section>
+      <section class="cap" data-scene="oven" data-from="0.05" data-to="0.17">
+        <h2>进炉</h2>
+        <p>炉门合上。它现在还是一团又白又软的面。</p>
+      </section>
+      <section class="cap" data-scene="oven" data-from="0.20" data-to="0.38">
+        <h2>最后一次长大</h2>
+        <p>热气从里面往外顶，割口慢慢张开。</p>
+      </section>
+      <section class="cap" data-scene="oven" data-from="0.44" data-to="0.62">
+        <h2>开始变香</h2>
+        <p>边缘先黄，然后是整个表面。香味就是这时候出来的。</p>
+      </section>
+      <section class="cap" data-scene="oven" data-from="0.70" data-to="0.94">
+        <img class="still" src="/stills/oven.webp" width="1280" height="720" loading="lazy" alt="炉膛里，面包裂开，烤成焦糖色">
+        <h2>再等一分钟</h2>
+        <p>等到翘起来的那道边，颜色深得像焦糖。</p>
+      </section>
+      <section class="cap" data-scene="tear" data-from="0.09" data-to="0.38">
+        <h2>听，它在响</h2>
+        <p>外壳遇到冷空气，会噼啪地裂。</p>
+      </section>
+      <section class="cap" data-scene="tear" data-from="0.72" data-to="1">
+        <img class="still" src="/stills/tear.webp" width="1280" height="720" loading="lazy" alt="面包被掰成两半，冒着热气，露出多孔的内瓤">
+        <h2>趁热</h2>
+        <p>先闻一下，再咬。</p>
+      </section>
+      <section class="cap" data-scene="dawn" data-from="0.42" data-to="2">
+        <img class="still" src="/stills/dawn.webp" width="1280" height="720" loading="lazy" alt="暖白的晨光铺满木台，掰开的面包放在中间">
+        <h2>天亮了</h2>
+        <p>你是不是也饿了？</p>
+        <button id="again" type="button">从头再看一遍</button>
+      </section>
+      <footer class="cap note" data-scene="dawn" data-from="0.62" data-to="2">「四点」是一家虚构的烘焙坊。</footer>
+      <div id="clock" aria-hidden="true">04:00</div>
+    </div>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

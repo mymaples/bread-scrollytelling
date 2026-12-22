@@ -1,0 +1,73 @@
+@font-face { font-family: "Four AM"; src: url("/fonts/serif-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Four AM"; src: url("/fonts/serif-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+/* --bar：手机地址栏的高度。画面按地址栏收起时的高度铺满，文字往上让出这一截 */
+:root { color-scheme: dark; --bar: 0px; }
+@supports (height: 100lvh) { :root { --bar: calc(100lvh - 100svh); } }
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: #0c0a0a;
+  color: #f7ecdc;
+  font-family: "Four AM", "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+}
+#track { position: relative; height: calc(var(--screens, 10) * 100vh); }
+#stage { position: fixed; inset: 0 0 auto; height: 100vh; height: 100lvh; overflow: hidden; }
+#scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 0.9s ease-out; }
+.ready #scene { opacity: 1; }
+.cap {
+  position: absolute;
+  left: clamp(20px, 6vw, 96px);
+  bottom: calc(var(--bar) + clamp(84px, 11vh, 120px));
+  max-width: min(20em, 82vw);
+  opacity: 0;
+  text-shadow: 0 1px 24px rgb(0 0 0 / 0.8);
+}
+.cap h1 { font-size: clamp(52px, 8.4vw, 124px); line-height: 1.1; font-weight: 600; letter-spacing: 0.06em; white-space: nowrap; }
+.cap h2 { font-size: clamp(30px, 4.4vw, 62px); line-height: 1.18; font-weight: 600; white-space: nowrap; }
+.cap p { margin-top: 0.7em; font-size: clamp(15px, 1.15vw, 18px); line-height: 1.8; color: var(--soft, #e6d3b8); }
+.still { display: none; }
+/* 天亮后左下角的桌面变亮了，字后面垫一层淡淡的暗影才看得清 */
+section[data-scene="dawn"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -45% -60% -75% -60%;
+  background: radial-gradient(closest-side, rgb(24 13 6 / 0.62), rgb(24 13 6 / 0.4) 50%, transparent);
+  pointer-events: none;
+}
+[data-scene="dawn"] { --soft: #f7ecdc; }
+#again {
+  display: block;
+  margin: 0.9em 0 0 -0.2em;
+  padding: 0.65em 0.2em; /* 手指点得到 */
+  border: 0;
+  background: none;
+  color: #f7ecdc;
+  font: inherit;
+  font-size: clamp(16px, 1.25vw, 19px);
+  text-decoration: underline 1px;
+  text-underline-offset: 0.45em;
+  text-shadow: inherit;
+  cursor: pointer;
+}
+#again:hover { text-decoration-thickness: 2px; }
+#again:focus-visible { outline: 2px solid #f7ecdc; outline-offset: 4px; }
+h1:focus { outline: none; } /* 重看时焦点回到标题，只给读屏软件用 */
+.note { bottom: calc(var(--bar) + clamp(28px, 6vh, 56px)); font-size: 13px; line-height: 23px; text-indent: -0.5em; color: var(--soft, #e6d3b8); }
+#clock {
+  position: absolute;
+  right: clamp(20px, 6vw, 96px);
+  bottom: calc(var(--bar) + clamp(28px, 6vh, 56px));
+  font: 500 15px/1.5 ui-sans-serif, system-ui, "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #e6d3b8;
+  text-shadow: 0 1px 12px #000;
+}
+/* 打不开 3D：每一幕一张静态图加文字，顺序排开 */
+.no-gl #track { height: auto; }
+.no-gl #stage { position: static; height: auto; padding: 12vh 0; }
+.no-gl #scene, .no-gl #clock { display: none; }
+.no-gl .cap { position: static; opacity: 1 !important; transform: none !important; max-width: 960px; margin: 0 clamp(20px, 6vw, 96px) 14vh; }
+.no-gl .cap::before { display: none; }
+.no-gl .note { text-indent: 0; }
+.no-gl .still { display: block; width: 100%; height: auto; margin-bottom: 1.6em; }
+.no-gl #again { visibility: visible !important; }

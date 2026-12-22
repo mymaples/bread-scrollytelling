@@ -1,0 +1,216 @@
+// 验收检查：node tools/check.mjs   （需要先启动 npm run dev 或 npm run preview，用 URL= 指定地址）
+import { chromium } from 'playwright-core';
+
+const URL = process.env.URL ?? 'http://127.0.0.1:5173/';
+const GPU = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
+let failed = 0;
+const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(ok ? '通过' : '失败', name, detail); };
+const clock = (page) => page.textContent('#clock');
+const ready = (page) => page.waitForFunction(() => document.documentElement.classList.contains('ready'), null, { timeout: 30000 });
+const settled = (page) => page.waitForFunction(() => document.documentElement.classList.contains('settled'), null, { timeout: 90000 });
+const bottom = (page) => page.evaluate(() => document.querySelector('#track').offsetHeight - innerHeight);
+
+const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'chrome', headless: true, args: GPU });
+const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+const opened = Date.now();
+await page.goto(URL);
+await page.waitForFunction(() => document.querySelector('.cap').style.opacity === '1');
+const textAt = Date.now() - opened;
+await ready(page);
+const readyAt = Date.now() - opened;
+await settled(page);
+console.log(`启动：文字 ${textAt} 毫秒，画面 ${readyAt} 毫秒，全部就绪 ${Date.now() - opened} 毫秒`);
+
+const max = await bottom(page);
+const brightness = async (p) => {
+  await p.evaluate(() => document.querySelectorAll('.cap,#clock').forEach((e) => (e.style.visibility = 'hidden')));
+  const png = (await p.screenshot()).toString('base64');
+  await p.evaluate(() => document.querySelectorAll('.cap,#clock').forEach((e) => (e.style.visibility = '')));
+  return p.evaluate(async (src) => {
+    const im = new Image(); im.src = 'data:image/png;base64,' + src; await im.decode();
+    const c = new OffscreenCanvas(64, 36).getContext('2d'); c.drawImage(im, 0, 0, 64, 36);
+    return Math.max(...c.getImageData(0, 0, 64, 36).data.filter((_, i) => i % 4 < 3));
+  }, png);
+};
+const SCREENS = 18;
+for (const [name, at] of [['木台→炉膛', 7], ['炉膛→木台', 12]]) {
+const cut = at / SCREENS; // 两幕交界
+const around = [];
+for (const at of [cut - 0.04, cut - 0.0004, cut + 0.0004, cut + 0.04]) {
+  await page.evaluate((y) => scrollTo(0, y), max * at);
+  await page.waitForTimeout(1500);
+  around.push(await brightness(page));
+}
+check(`${name}从全黑里切换`, around[1] < 12 && around[2] < 12 && around[0] > 60 && around[3] > 60, around.join(' → '));
+}
+
+const shotAt = async (at) => {
+  await page.evaluate((y) => scrollTo(0, y), max * at);
+  await page.waitForTimeout(2000);
+  const png = (await page.screenshot()).toString('base64');
+  return page.evaluate(async (src) => {
+    const im = new Image(); im.src = 'data:image/png;base64,' + src; await im.decode();
+    const c = new OffscreenCanvas(64, 36).getContext('2d'); c.drawImage(im, 0, 0, 64, 36);
+    return [...c.getImageData(0, 0, 64, 36).data];
+  }, png);
+};
+{
+  const a = await shotAt(16 / SCREENS - 0.0003), b = await shotAt(16 / SCREENS + 0.0003);
+  const off = a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  check('掰开→天亮看不出切换', off < 2, `平均差 ${off.toFixed(2)} / 255`);
+}
+
+await page.evaluate((y) => scrollTo(0, y), max * 0.55);
+await page.waitForTimeout(2500);
+const before = await clock(page);
+const cdp = await page.context().newCDPSession(page);
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 }); // 模拟慢设备
+await page.reload();
+await ready(page);
+const first = await clock(page); // 不等待：一出现就必须是对的
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+check('慢设备上中段刷新后立刻就位', first === before, `${before} → ${first}`);
+
+await page.evaluate((y) => scrollTo(0, y), max);
+await page.waitForTimeout(2500);
+const end = await clock(page);
+await page.evaluate(() => scrollTo(0, 0));
+await page.waitForTimeout(2500);
+check('滚到底再回顶', end === '06:59' && (await clock(page)) === '04:00', `${end} → ${await clock(page)}`);
+
+const top = () => page.evaluate(() => scrollY);
+const toEnd = async () => { await page.evaluate((y) => scrollTo(0, y), max); await page.waitForTimeout(2500); };
+check('按钮没露面时点不到', await page.isHidden('#again'));
+await toEnd();
+await page.click('#again');
+await page.waitForTimeout(2500);
+const midway = await top();
+await page.waitForTimeout(4500);
+check('「从头再看一遍」平滑回到开头', midway > max * 0.1 && midway < max * 0.9 && (await top()) === 0 && (await page.evaluate(() => document.activeElement.tagName)) === 'H1' && (await clock(page)) === '04:00', `中途 ${(midway / max).toFixed(2)}，最后 ${await top()}`);
+await toEnd();
+await page.click('#again');
+await page.waitForTimeout(2000);
+await page.mouse.wheel(0, 10);
+await page.waitForTimeout(300);
+const held = await top();
+await page.waitForTimeout(1000);
+check('回放途中一滚就停', held > 100 && Math.abs((await top()) - held) < 40, `${held} → ${await top()}`);
+await page.evaluate(() => scrollTo(0, 0));
+
+await page.waitForTimeout(3000);
+await page.evaluate(() => {
+  window.gaps = [];
+  let last = performance.now();
+  const tick = (t) => { window.gaps.push(t - last); last = t; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+});
+await page.mouse.move(700, 400);
+for (const [name, from, to] of [['木台三幕', 0, 168], ['进炉', 168, 288], ['掰开', 288, 384], ['天亮', 384, 432]]) {
+  await page.evaluate(() => (window.gaps = []));
+  for (let i = from; i < to; i++) { await page.mouse.wheel(0, max / 432); await page.waitForTimeout(60); }
+  const perf = await page.evaluate(() => ({ ms: window.gaps.reduce((a, b) => a + b) / window.gaps.length, worst: Math.max(...window.gaps), ratio: Number(document.documentElement.dataset.ratio) }));
+  check(`「${name}」滚动时不低于 45 帧`, perf.ms <= 22.2, `${perf.ms.toFixed(1)} 毫秒/帧，最慢一帧 ${perf.worst.toFixed(0)}，清晰度 ${perf.ratio}`);
+}
+
+await page.setViewportSize({ width: 844, height: 390 });
+await page.waitForTimeout(800);
+await page.evaluate(() => scrollTo(0, (document.querySelector('#track').offsetHeight - innerHeight) * 0.6));
+await page.waitForTimeout(2500);
+const lying = await clock(page);
+await page.setViewportSize({ width: 390, height: 844 });
+await page.waitForTimeout(400);
+check('手机转屏后停在原处', (await clock(page)) === lying, `${lying} → ${await clock(page)}`);
+await page.waitForTimeout(1200);
+const fit = await page.evaluate(() => {
+  const c = document.querySelector('#scene');
+  return { off: Math.abs(c.width / c.height / (c.clientWidth / c.clientHeight) - 1), overflow: document.documentElement.scrollWidth > innerWidth };
+});
+check('改变窗口大小不变形', fit.off < 0.01 && !fit.overflow, JSON.stringify(fit));
+check('3D 正常时不下载静态图', await page.evaluate(() => !performance.getEntriesByType('resource').some((e) => e.name.includes('/stills/'))));
+check('用上了打包的字体', await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').length === 2; }));
+check('没有脚本错误', errors.length === 0, errors.join(' | ').slice(0, 400));
+
+const captionsShown = (p) => p.evaluate(() => [...document.querySelectorAll('.cap')].every((c) => {
+  const r = c.getBoundingClientRect();
+  return getComputedStyle(c).opacity === '1' && r.height > 0 && getComputedStyle(c).position === 'static';
+}));
+const stillsShown = (p) => p.evaluate(async () => {
+  const all = [...document.querySelectorAll('.still')];
+  for (const i of all) { i.loading = 'eager'; await i.decode(); }
+  return all.length === 6 && all.every((i) => i.naturalWidth > 0 && i.getBoundingClientRect().height > 0);
+});
+await page.evaluate(() => document.querySelector('#scene').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+await page.waitForTimeout(800);
+check('显卡中断后显示文字', await captionsShown(page));
+
+const still = await browser.newPage({ viewport: { width: 800, height: 600 }, reducedMotion: 'reduce' });
+await still.goto(`${URL}?oven=0.7`);
+await settled(still);
+await still.waitForTimeout(2500);
+const a = await still.screenshot();
+await still.waitForTimeout(1000);
+check('减少动态效果时画面静止', a.equals(await still.screenshot()));
+await still.close();
+
+// 面包是否完整入镜：只有开发版暴露了场景对象
+for (const [w, h] of [[1440, 810], [1024, 768], [900, 720], [390, 844]]) {
+  const v = await browser.newPage({ viewport: { width: w, height: h } });
+  let widest = 0;
+  for (const [scene, p] of [['bench', 0.5], ['bench', 0.88], ['oven', 0.1], ['oven', 0.5], ['oven', 0.86], ['tear', 0], ['tear', 0.5], ['tear', 1], ['dawn', 1]]) {
+    await v.goto(`${URL}?${scene}=${p}`);
+    await settled(v);
+    widest = Math.max(widest, await v.evaluate((scene) => {
+      if (!window.dbg) return NaN;
+      const { stages, camera } = window.dbg, bread = stages[scene].scene.children[0]; // 每幕的第一个物体就是面包
+      let m = 0;
+      bread.updateWorldMatrix(true, true);
+      bread.traverse((o) => {
+        if (!o.isMesh || (scene !== 'tear' && scene !== 'dawn' && o !== bread)) return; // 刀不算
+        const a = o.geometry.attributes.aKey1 ?? o.geometry.attributes.position, q = o.position.clone();
+        for (let i = 0; i < a.count; i += 7) m = Math.max(m, Math.abs(q.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld).project(camera).x));
+      });
+      return m;
+    }, scene));
+  }
+  if (Number.isNaN(widest)) console.log('跳过 面包完整入镜（需用开发版地址）');
+  else check(`面包完整入镜 ${w}×${h}`, widest < 1, `最宽占 ${(widest * 100).toFixed(0)}%`);
+  await v.close();
+}
+
+const tab = await browser.newPage({ viewport: { width: 400, height: 300 } });
+await tab.goto(URL);
+await settled(tab);
+await tab.waitForTimeout(5000);
+const sharp = await tab.evaluate(() => document.documentElement.dataset.ratio);
+await tab.evaluate(() => { const t = performance.now(); while (performance.now() - t < 2000); }); // 相当于切走再回来
+await tab.waitForTimeout(2500);
+check('切走再回来不会变糊', sharp === (await tab.evaluate(() => document.documentElement.dataset.ratio)), sharp);
+await tab.close();
+
+for (const [name, breakIt] of [
+  ['着色器编译失败', () => {
+    const get = WebGL2RenderingContext.prototype.getProgramParameter;
+    WebGL2RenderingContext.prototype.getProgramParameter = function (p, n) { return n === this.LINK_STATUS ? false : get.call(this, p, n); };
+  }],
+  ['形状读不回来', () => { WebGL2RenderingContext.prototype.readPixels = () => {}; }],
+]) {
+  const bad = await browser.newPage();
+  await bad.addInitScript(breakIt);
+  await bad.goto(URL);
+  await bad.waitForTimeout(4000);
+  check(`${name}时显示文字`, await captionsShown(bad));
+  await bad.close();
+}
+await browser.close();
+
+const plain = await chromium.launch({ channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--disable-gpu', '--disable-webgl', '--disable-webgl2', '--disable-3d-apis'] });
+const text = await plain.newPage();
+await text.goto(URL);
+await text.waitForTimeout(1500);
+check('打不开 3D 时显示文字和静态图', (await captionsShown(text)) && (await stillsShown(text)));
+await text.screenshot({ path: 'tools/out/no-gl.jpg', type: 'jpeg' });
+await plain.close();
+process.exit(failed ? 1 : 0);
