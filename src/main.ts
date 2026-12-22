@@ -7,7 +7,7 @@ import { follow } from './motion';
 import { createOven } from './oven';
 import { createPicture } from './picture';
 import { rewind } from './rewind';
-import { easeOff, FRAME, sharp, type Sharpness } from './sharpness';
+import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, lagging, MOST_PIXELS, sharp, type Sharpness } from './sharpness';
 import type { Shot, Stage } from './stage';
 import { benchState, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
 
@@ -71,8 +71,9 @@ function start(renderer: THREE.WebGLRenderer) {
   const lit = new Map<THREE.Scene, number>(); // 各场景第一次露面的时刻：来晚了就淡入，不突然蹦出来
   if (import.meta.env.DEV) Object.assign(window, { dbg: { stages, camera, picture, renderer, get shown() { return shown; } } });
 
-  const pixelRatio = () => Math.min(devicePixelRatio || 1, 1.75);
-  let ratio = pixelRatio();
+  let density = devicePixelRatio; // 屏幕的像素比
+  let ratio = 1; // 画布实际用的，由 resize 定
+  let most = MOST_PIXELS; // 画布的像素上限
   let aspect = 1;
   let resized = true; // 留到下一帧里一起处理：单独改画布大小会先清空一次，造成闪烁
   const resize = () => {
@@ -80,6 +81,7 @@ function start(renderer: THREE.WebGLRenderer) {
     if (!w || !h) return;
     resized = false;
     aspect = w / h;
+    ratio = canvasRatio(w, h, density, most);
     renderer.setPixelRatio(ratio);
     renderer.setSize(w, h, false);
     picture.setSize(canvas.width, canvas.height);
@@ -92,6 +94,7 @@ function start(renderer: THREE.WebGLRenderer) {
   const view: Shot = { eye: new THREE.Vector3(), look: new THREE.Vector3() };
   let trackHeight = track.offsetHeight, kept = goal();
   let shown = kept, speed = 0, drawn = -1, last = performance.now(), sum = 0, count = 0;
+  let strained = 0; // 场景已经降到最低，显卡还是吃力：连续几次
   let normal = FRAME; // 这台设备不受显卡拖累时，一帧要几毫秒
   const scales = new Map<THREE.Scene, Sharpness>(); // 每个场景轻重不同，各自记住合适的清晰度
   let born = Infinity; // 第一帧画完的时刻
@@ -110,14 +113,21 @@ function start(renderer: THREE.WebGLRenderer) {
       normal = eased.normal;
     } else if (cost > 14) scales.set(scene, sharp(Math.max(floor, Math.min(scale - 0.02, scale * Math.sqrt(13 / cost))))); // 快到 16.7 毫秒的上限了，赶在掉帧前降
     else if (cost < 11) scales.set(scene, sharp(Math.min(1, scale + 0.01))); // 一点点加回来，看不出变化
+    strained = scale <= floor && (cost === null ? lagging(ms, normal) : cost > 14) ? strained + 1 : 0;
+    if (strained < 3 || canvas.width * canvas.height <= FEWER_PIXELS) return;
+    most = FEWER_PIXELS; // 只降不升，免得来回换。就在这一帧里换好画好，不闪黑
+    const before = ratio;
+    resize();
+    for (const [s, { scale }] of scales) scales.set(s, sharp(Math.min(1, (scale * before) / ratio))); // 场景实际画的大小不变
   };
 
   const frame = (now: number) => {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     sum += dt * 1000; // 用夹过的值：切走标签页的时间不算
     last = now;
-    if (ratio !== pixelRatio()) { // 缩放了网页，或换了显示器。页面尺寸可能没变，ResizeObserver 不一定会通知，所以每帧看一眼
-      ratio = pixelRatio();
+    if (density !== devicePixelRatio) { // 缩放了网页，或换了显示器。页面尺寸可能没变，ResizeObserver 不一定会通知，所以每帧看一眼
+      density = devicePixelRatio;
+      most = MOST_PIXELS;
       scales.clear(); // 清晰度是按旧像素比试出来的，留着会一直糊
       resized = true;
     }

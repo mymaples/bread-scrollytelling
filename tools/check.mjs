@@ -256,20 +256,32 @@ const zoom = async (page, width, height, deviceScaleFactor) => {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
 };
+// 显卡用时改成假的，结果才不随电脑快慢变：默认很快；window.slow 时按场景和画布的像素算，场景降到最低仍然超时
+const fakeGpu = () => {
+  const get = WebGL2RenderingContext.prototype.getQueryParameter;
+  WebGL2RenderingContext.prototype.getQueryParameter = function (q, n) {
+    if (n !== this.QUERY_RESULT) return get.call(this, q, n);
+    const c = document.querySelector('#scene'), scene = Number(document.documentElement.dataset.ratio) ** 2 * c.clientWidth * c.clientHeight;
+    return (window.slow ? (scene * 4 + c.width * c.height * 2) / 1e6 : 5) * 1e6;
+  };
+};
+// 每帧记下画布宽度和亮度，看有没有闪黑
+const watch = () => {
+  const W = 64, H = 36, small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (done) => raf((t) => {
+    done(t);
+    if (!window.seen) return;
+    const c = document.querySelector('#scene');
+    small.clearRect(0, 0, W, H);
+    small.drawImage(c, 0, 0, W, H);
+    window.seen.set(t, { width: c.width, light: small.getImageData(0, 0, W, H).data.reduce((sum, v, i) => sum + (i % 4 < 3 ? v : 0), 0) / (W * H * 3) }); // 清空了却没画的一帧是透明的，亮度为 0
+  });
+};
 {
   const v = await browser.newPage({ viewport: { width: 1920, height: 945 }, deviceScaleFactor: 1, reducedMotion: 'reduce' }); // 定住热气和颗粒，亮度才好比
-  await v.addInitScript(() => {
-    const W = 64, H = 36, small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
-    const raf = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (done) => raf((t) => {
-      done(t);
-      if (!window.seen) return;
-      const c = document.querySelector('#scene');
-      small.clearRect(0, 0, W, H);
-      small.drawImage(c, 0, 0, W, H);
-      window.seen.set(t, { width: c.width, light: small.getImageData(0, 0, W, H).data.reduce((sum, v, i) => sum + (i % 4 < 3 ? v : 0), 0) / (W * H * 3) }); // 清空了却没画的一帧是透明的，亮度为 0
-    });
-  });
+  await v.addInitScript(watch);
+  await v.addInitScript(fakeGpu);
   await v.goto(URL);
   await settled(v);
   await v.evaluate((y) => scrollTo(0, y), (await bottom(v)) * 0.55);
@@ -282,7 +294,7 @@ const zoom = async (page, width, height, deviceScaleFactor) => {
     ['100% 放大到 175%', 1097, 540, 1.75],
     ['175% 缩回 100%', 1920, 945, 1],
     ['窗口尺寸不变，只有像素比变', 1920, 945, 1.25],
-    ['像素比超过 1.75 时仍按 1.75', 1920, 945, 3],
+    ['像素比超过 1.75 时仍按 1.75', 1280, 630, 3], // 窗口小一点，免得先碰到总像素的上限
   ]) {
     const before = await state();
     await v.evaluate(() => (window.seen = new Map()));
@@ -294,6 +306,69 @@ const zoom = async (page, width, height, deviceScaleFactor) => {
     check(`${name}：画布跟着变`, after.width === after.want && after.width !== before.width, `画布宽 ${before.width} → ${after.width}，应为 ${after.want}`);
     check(`${name}：不闪黑，停在原处`, seen.length > 10 && darkest > lights[0] * 0.9 && Math.abs(after.at - before.at) < 0.001 && after.clock === before.clock, `${seen.length} 帧，亮度 ${lights[0].toFixed(1)}，最暗 ${darkest.toFixed(1)}；位置 ${before.at.toFixed(4)} → ${after.at.toFixed(4)}`);
   }
+  await v.close();
+}
+// 画布总像素有上限：4K 屏上光晕和合成也按整块画布算，不限制就掉帧。没超过的一点都不能变
+{
+  const v = await browser.newPage({ viewport: { width: 1920, height: 945 }, reducedMotion: 'reduce' });
+  await v.addInitScript(watch);
+  await v.addInitScript(fakeGpu);
+  await v.goto(URL);
+  await settled(v);
+  const MOST = 2560 * 1440;
+  for (const [name, width, height, ratio, want] of [
+    ['4K 缩放 150%', 2560, 1440, 1.5],
+    ['4K 不缩放', 3840, 2160, 1],
+    ['4K 缩放 200%', 1920, 1080, 2],
+    ['1920×945', 1920, 945, 1, '1920×945'],
+    ['手机竖屏', 390, 844, 3, '682×1477'],
+    ['手机横屏', 844, 390, 3, '1477×682'],
+  ]) {
+    await zoom(v, width, height, ratio);
+    await v.waitForTimeout(500);
+    const c = await v.evaluate(() => { const c = document.querySelector('#scene'), r = c.getBoundingClientRect(); return { w: c.width, h: c.height, fills: r.width === innerWidth && r.height === innerHeight }; });
+    const total = c.w * c.h, size = `${c.w}×${c.h}`;
+    if (want) check(`${name}：画布大小不变`, size === want && c.fills, `${size}，应为 ${want}`);
+    else check(`${name}：画布不超过像素上限`, total <= MOST && total > MOST * 0.99 && Math.abs(c.w / c.h - width / height) < 0.005 && c.fills, `${size}，${(total / 1e4).toFixed(0)} 万像素，上限 ${(MOST / 1e4).toFixed(0)} 万`);
+  }
+  // 显卡吃力：场景先降到最低，还不够就把画布降一档
+  const state = () => v.evaluate(() => { const c = document.querySelector('#scene'); return { size: `${c.width}×${c.height}`, scene: Math.round(Number(document.documentElement.dataset.ratio) * c.clientWidth), y: scrollY, clock: document.querySelector('#clock').textContent }; });
+  await zoom(v, 2560, 1440, 1.5);
+  await v.evaluate((y) => scrollTo(0, y), (await bottom(v)) * 0.55);
+  await v.waitForTimeout(1500);
+  const quick = await state();
+  check('4K 显卡够快：画布保持 2560×1440', quick.size === '2560×1440', quick.size);
+  await v.evaluate(() => { window.seen = new Map(); window.slow = true; });
+  await v.waitForTimeout(3000);
+  const eased = await state(), seen = await v.evaluate(() => { const all = [...window.seen.values()]; window.seen = null; return all; });
+  const lights = seen.map((s) => s.light), darkest = Math.min(...lights), sizes = [...new Set(seen.map((s) => s.width))];
+  check('4K 显卡吃力：画布降到 2048×1152，场景不再变小', eased.size === '2048×1152' && eased.scene === 2048, `${eased.size}，场景宽 ${eased.scene}`);
+  check('4K 显卡吃力：只换一次，不闪黑，停在原处', sizes.length === 2 && darkest > lights[0] * 0.9 && eased.y === quick.y && eased.clock === quick.clock, `画布宽 ${sizes.join(' → ')}，亮度 ${lights[0].toFixed(1)}，最暗 ${darkest.toFixed(1)}`);
+  await zoom(v, 1920, 945, 1);
+  await v.waitForTimeout(2000);
+  check('1920×945 显卡吃力：画布大小不变', (await state()).size === '1920×945', (await state()).size);
+  await v.evaluate(() => (window.slow = false));
+  await zoom(v, 2560, 1440, 1.5);
+  await v.waitForTimeout(1500);
+  check('换了显示器：重新从 2560×1440 试起', (await state()).size === '2560×1440', (await state()).size);
+  await v.close();
+}
+// 量不到显卡用时的浏览器，也要能降：假装场景越小越快，但画布不降就到不了 60 帧。data-ratio 比实际晚一轮，所以用 0.88 判断是否降到了 0.8
+{
+  const v = await browser.newPage({ viewport: { width: 2560, height: 1440 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
+  await v.addInitScript(() => {
+    const get = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function (n) { return n === 'EXT_disjoint_timer_query_webgl2' ? null : get.call(this, n); };
+    const raf = window.requestAnimationFrame.bind(window);
+    const after = (n, done) => raf((t) => (n > 1 ? after(n - 1, done) : done(t)));
+    window.requestAnimationFrame = (done) => after(document.querySelector('#scene').width <= 2048 ? 1 : Number(document.documentElement.dataset.ratio ?? 1) > 0.88 ? 3 : 2, done);
+  });
+  await v.goto(URL);
+  await settled(v);
+  await v.waitForFunction(() => document.querySelector('#scene').width === 2048, null, { timeout: 20000 }).catch(() => {});
+  await v.waitForTimeout(1000);
+  const now = await v.evaluate(() => { const c = document.querySelector('#scene'); return { size: `${c.width}×${c.height}`, ratio: document.documentElement.dataset.ratio }; });
+  check('量不到显卡用时，4K 掉帧时画布也会降', now.size === '2048×1152' && now.ratio === '0.80', `${now.size}，场景 ${now.ratio}`);
   await v.close();
 }
 // 量不到显卡用时的浏览器，清晰度只降不升：在高像素比时降过，换到低像素比后要重新来过，不能一直糊着

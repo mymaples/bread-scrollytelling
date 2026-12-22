@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { easeOff, FRAME, sharp, type Sharpness } from '../src/sharpness';
+import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, sharp, type Sharpness } from '../src/sharpness';
 
 const FLOOR = 0.8 / 1.75; // 手机：像素比 1.75，最低降到 0.8
 
@@ -70,4 +70,35 @@ test('本来就快到底了，只降一两档没用不能下结论', () => {
   const { s, normal } = run(() => 33.3, { s: sharp(FLOOR + 0.07) });
   expect(s.scale).toBe(FLOOR);
   expect(normal).toBe(FRAME);
+});
+
+/** 画布实际有多少像素。和 three 一样向下取整 */
+const pixels = (w: number, h: number, screen: number) => {
+  const r = canvasRatio(w, h, screen);
+  return Math.floor(w * r) * Math.floor(h * r);
+};
+
+test('4K 屏：不论系统缩放多少，画布都不超过 2560×1440，也不会小很多', () => {
+  for (const [w, h, screen] of [[3840, 2160, 1], [2560, 1440, 1.5], [2194, 1234, 1.75], [1920, 1080, 2]]) {
+    expect(pixels(w, h, screen)).toBeLessThanOrEqual(2560 * 1440);
+    expect(pixels(w, h, screen)).toBeGreaterThan(2560 * 1440 * 0.99);
+  }
+});
+
+test('超宽屏也按总像素算，不是按宽度算', () => {
+  expect(pixels(5120, 1440, 1)).toBeLessThanOrEqual(2560 * 1440);
+  expect(pixels(3440, 1440, 1)).toBeGreaterThan(2560 * 1440 * 0.99);
+});
+
+test('显卡吃力时改用低一档的上限：4K 降到 2048×1152，1920×945 和手机仍然不变', () => {
+  expect(canvasRatio(2560, 1440, 1.5, FEWER_PIXELS)).toBe(0.8); // 场景的下限也是 0.8，所以场景的清晰度不变
+  expect(canvasRatio(1920, 945, 1, FEWER_PIXELS)).toBe(1);
+  expect(canvasRatio(390, 844, 3, FEWER_PIXELS)).toBe(1.75);
+});
+
+test('没超过上限的不变：1920×945、2560×1440 和手机', () => {
+  expect(canvasRatio(1920, 945, 1)).toBe(1);
+  expect(canvasRatio(1920, 945, 1.25)).toBe(1.25);
+  expect(canvasRatio(2560, 1440, 1)).toBe(1);
+  for (const [w, h] of [[390, 844], [844, 390], [430, 932]]) expect(canvasRatio(w, h, 3)).toBe(1.75);
 });
