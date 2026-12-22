@@ -166,6 +166,12 @@ export function globalProgress(name: SceneName, local: number): number {
   return (before + clamp01(local) * SCENES[i].screens) / SCREENS;
 }
 
+/** 离得最近的一段说明，返回第几段。正在显示的距离是 0；同时有几段时取前面的 */
+export function captionNear(captions: readonly { scene: SceneName; from: number; to: number }[], progress: number): number {
+  const away = captions.map((c) => Math.max(0, globalProgress(c.scene, c.from) - progress, progress - globalProgress(c.scene, c.to)));
+  return away.indexOf(Math.min(...away));
+}
+
 export function formatClock(minutes: number): string {
   const m = Math.round(minutes);
   const two = (n: number) => String(n).padStart(2, '0');

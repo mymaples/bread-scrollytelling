@@ -1,4 +1,4 @@
-// check.mjs 和 check-script.mjs 共用：静态版的文字和图片是否真的看得见
+// check.mjs、check-script.mjs 和 check-fallback.mjs 共用：静态版的文字和图片是否真的看得见
 export const captionsShown = (p) => p.evaluate(() => [...document.querySelectorAll('.cap')].every((c) => {
   const r = c.getBoundingClientRect();
   return getComputedStyle(c).opacity === '1' && r.height > 0 && getComputedStyle(c).position === 'static';

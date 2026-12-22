@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { compileFor } from './bake';
+import { compileFor, stopIfLost } from './bake';
 import { createBench } from './bench';
 import { makeNoiseTextures } from './glsl/noise';
 import { createMorning } from './morning';
@@ -9,7 +9,7 @@ import { createPicture } from './picture';
 import { rewind } from './rewind';
 import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, lagging, MOST_PIXELS, sharp, type Sharpness } from './sharpness';
 import type { Shot, Stage } from './stage';
-import { benchState, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
+import { benchState, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
 
 const params = new URLSearchParams(location.search);
 /** 定格，截图用：?p=0.5 按全程算，?bench=0.5、?oven=0.5、?tear=0.5 按本幕算 */
@@ -24,13 +24,19 @@ const track = document.querySelector<HTMLElement>('#track')!;
 const clock = document.querySelector<HTMLElement>('#clock')!;
 const again = document.querySelector<HTMLButtonElement>('#again')!;
 const captions = [...document.querySelectorAll<HTMLElement>('.cap')].map((el) => ({
-  el, scene: el.dataset.scene, from: Number(el.dataset.from), to: Number(el.dataset.to),
+  el, scene: el.dataset.scene as SceneName, from: Number(el.dataset.from), to: Number(el.dataset.to),
 }));
 track.style.setProperty('--screens', String(SCREENS + 1));
 
-const textOnly = () => root.classList.add('no-gl');
+/** 改用静态图加文字。给了进度，就停在那时看的那一段：页面短了很多，原来的滚动距离对不上 */
+const textOnly = (at?: number) => {
+  root.classList.add('no-gl');
+  if (at === undefined) return;
+  const { bottom, height } = captions[captionNear(captions, at)].el.getBoundingClientRect();
+  scrollTo(0, scrollY + bottom - innerHeight + Math.max(24, (innerHeight - height) / 2)); // 居中；比屏幕还高时，保证下面的文字露出来
+};
 const goal = () => pinned ?? progressFromScroll(scrollY, track.offsetHeight, innerHeight);
-again.addEventListener('click', () => rewind(calm || root.classList.contains('no-gl'), document.querySelector('h1')!));
+again.addEventListener('click', () => rewind(() => calm || root.classList.contains('no-gl'), document.querySelector('h1')!));
 const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done));
 
 /** 文字和时钟：不依赖 3D，画面还没准备好时也能先显示 */
@@ -53,11 +59,12 @@ function start(renderer: THREE.WebGLRenderer) {
     if (stopped) return;
     stopped = true;
     console.warn('3D 画面中断，改为只显示文字', reason);
-    renderer.setAnimationLoop(null);
-    textOnly();
+    release();
+    textOnly(shown);
   };
-  canvas.addEventListener('webglcontextlost', giveUp);
-  renderer.debug.onShaderError = () => giveUp('着色器编译失败'); // three 默认只打印，不报错
+  /** 主动断开显卡，显存一次全放掉；后台准备发现显卡断了，也就停了 */
+  const release = () => { if (!renderer.getContext().isContextLost()) renderer.forceContextLoss(); };
+  renderer.debug.onShaderError = () => { throw new Error('着色器编译失败'); }; // three 默认只打印，照样画下去
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -194,6 +201,7 @@ function start(renderer: THREE.WebGLRenderer) {
         picture.warm(stage, camera);
         drawn = -1; // 「掰开」和「天亮」共用影子，刚才可能改掉了正在显示的那一幕：下一帧重画
         await nextFrame();
+        stopIfLost(renderer);
       }
       stages[name] = stage;
     }
@@ -202,13 +210,18 @@ function start(renderer: THREE.WebGLRenderer) {
     root.classList.add('settled');
   };
 
-  renderer.setAnimationLoop((now) => {
+  canvas.addEventListener('webglcontextlost', giveUp);
+  canvas.addEventListener('webglcontextrestored', release); // 浏览器又把显卡还回来，可是已经改用静态图了
+  const loop = (now: number) => { // 不用 renderer.setAnimationLoop：在回调里停不掉它，会一直空转
+    if (stopped) return;
     try {
       frame(now);
     } catch (e) {
       giveUp(e);
     }
-  });
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
   prepare().catch(giveUp);
 }
 
@@ -221,9 +234,12 @@ function start(renderer: THREE.WebGLRenderer) {
 root.classList.add('running');
 await nextFrame();
 await nextFrame();
+let renderer: THREE.WebGLRenderer | undefined;
 try {
-  start(new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }));
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  start(renderer);
 } catch (e) {
   console.warn('3D 画面无法启动，改为只显示文字', e);
+  renderer?.forceContextLoss(); // 可能已经连上显卡才报错
   textOnly();
 }

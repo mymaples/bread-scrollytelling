@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { benchState, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, sceneAt, SLIT, tearState } from '../src/timeline';
+import { benchState, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, sceneAt, SLIT, tearState } from '../src/timeline';
 
 const keys = ['crack', 'open', 'steam', 'flakes', 'push', 'dark'] as const;
 const benchKeys = ['flour', 'cloud', 'spread', 'slack', 'dawn', 'low', 'knife', 'uncut', 'dark'] as const;
@@ -123,4 +123,19 @@ test('全程进度换算成幕内进度，首尾相接', () => {
   }
   expect(sceneAt(globalProgress('oven', 0.3)).local).toBeCloseTo(0.3, 9);
   expect(sceneAt(globalProgress('tear', 0.7)).local).toBeCloseTo(0.7, 9);
+});
+
+test('离得最近的一段说明：正在显示的优先，没有时看离哪段近', () => {
+  const captions = [
+    { scene: 'bench', from: -1, to: 0.19 }, { scene: 'bench', from: 0.42, to: 0.66 }, { scene: 'tear', from: 0.72, to: 1 },
+    { scene: 'dawn', from: 0.42, to: 2 }, { scene: 'dawn', from: 0.62, to: 2 },
+  ] as const;
+  const near = (...at: Parameters<typeof globalProgress>) => captionNear(captions, globalProgress(...at));
+  expect(near('bench', 0)).toBe(0);
+  expect(near('bench', 0.5)).toBe(1);
+  expect(near('bench', 0.25)).toBe(0);
+  expect(near('bench', 0.36)).toBe(1);
+  expect(near('dawn', 0.2)).toBe(2); // 跨幕也按滚动的距离算
+  expect(near('dawn', 0.22)).toBe(3);
+  expect(near('dawn', 1)).toBe(3); // 结尾同时有两段，取前面的正文，不取脚注
 });

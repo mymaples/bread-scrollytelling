@@ -2,6 +2,11 @@ import * as THREE from 'three';
 
 const WIDTH = 256;
 
+/** 准备途中每等一次就问一声：显卡中断了，或者已经改用静态图，就到此为止 */
+export function stopIfLost(renderer: THREE.WebGLRenderer): void {
+  if (renderer.getContext().isContextLost()) throw new Error('显卡已中断');
+}
+
 /** 等显卡在后台编译好着色器再画，期间页面照常响应 */
 export async function compileFor(
   renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, target: THREE.WebGLRenderTarget,
@@ -10,6 +15,7 @@ export async function compileFor(
   const compiled = renderer.compileAsync(scene, camera);
   renderer.setRenderTarget(null);
   await compiled;
+  stopIfLost(renderer);
 }
 
 export async function drawWhenReady(renderer: THREE.WebGLRenderer, scene: THREE.Scene, target: THREE.WebGLRenderTarget): Promise<void> {
@@ -78,6 +84,7 @@ export async function bakeFrames(
       await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, height, raw);
       out = Float32Array.from(raw, THREE.DataUtils.fromHalfFloat);
     }
+    stopIfLost(renderer);
     const baked = out.slice(0, count * 4);
     // 读取失败时 three 只打印错误，得到的全是 0
     if (!baked.some((v) => v !== 0) || !baked.every(Number.isFinite)) throw new Error('面包形状计算失败');
