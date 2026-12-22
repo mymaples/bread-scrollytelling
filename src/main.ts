@@ -71,7 +71,8 @@ function start(renderer: THREE.WebGLRenderer) {
   const lit = new Map<THREE.Scene, number>(); // 各场景第一次露面的时刻：来晚了就淡入，不突然蹦出来
   if (import.meta.env.DEV) Object.assign(window, { dbg: { stages, camera, picture, renderer, get shown() { return shown; } } });
 
-  const ratio = Math.min(devicePixelRatio || 1, 1.75);
+  const pixelRatio = () => Math.min(devicePixelRatio || 1, 1.75);
+  let ratio = pixelRatio();
   let aspect = 1;
   let resized = true; // 留到下一帧里一起处理：单独改画布大小会先清空一次，造成闪烁
   const resize = () => {
@@ -115,6 +116,11 @@ function start(renderer: THREE.WebGLRenderer) {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     sum += dt * 1000; // 用夹过的值：切走标签页的时间不算
     last = now;
+    if (ratio !== pixelRatio()) { // 缩放了网页，或换了显示器。页面尺寸可能没变，ResizeObserver 不一定会通知，所以每帧看一眼
+      ratio = pixelRatio();
+      scales.clear(); // 清晰度是按旧像素比试出来的，留着会一直糊
+      resized = true;
+    }
     if (resized) resize();
     // 转屏后页面总长变了，滚动距离还是老的：按原来的进度重新对位。手机地址栏收放不影响总长，不会触发
     if (track.offsetHeight !== trackHeight) {

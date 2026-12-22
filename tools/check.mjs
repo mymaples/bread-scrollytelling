@@ -251,6 +251,73 @@ for (const [name, at] of [['掰开', 13], ['天亮', 17]]) {
   await v.close();
 }
 
+// 缩放网页或换显示器：像素比变了，画布要跟着变。用 CDP 改，和真的缩放一样不刷新页面
+const zoom = async (page, width, height, deviceScaleFactor) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
+};
+{
+  const v = await browser.newPage({ viewport: { width: 1920, height: 945 }, deviceScaleFactor: 1, reducedMotion: 'reduce' }); // 定住热气和颗粒，亮度才好比
+  await v.addInitScript(() => {
+    const W = 64, H = 36, small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (done) => raf((t) => {
+      done(t);
+      if (!window.seen) return;
+      const c = document.querySelector('#scene');
+      small.clearRect(0, 0, W, H);
+      small.drawImage(c, 0, 0, W, H);
+      window.seen.set(t, { width: c.width, light: small.getImageData(0, 0, W, H).data.reduce((sum, v, i) => sum + (i % 4 < 3 ? v : 0), 0) / (W * H * 3) }); // 清空了却没画的一帧是透明的，亮度为 0
+    });
+  });
+  await v.goto(URL);
+  await settled(v);
+  await v.evaluate((y) => scrollTo(0, y), (await bottom(v)) * 0.55);
+  await v.waitForTimeout(500);
+  const state = () => v.evaluate(() => {
+    const c = document.querySelector('#scene');
+    return { width: c.width, want: Math.floor(c.clientWidth * Math.min(devicePixelRatio, 1.75)), at: scrollY / (document.querySelector('#track').offsetHeight - innerHeight), clock: document.querySelector('#clock').textContent };
+  });
+  for (const [name, ...to] of [
+    ['100% 放大到 175%', 1097, 540, 1.75],
+    ['175% 缩回 100%', 1920, 945, 1],
+    ['窗口尺寸不变，只有像素比变', 1920, 945, 1.25],
+    ['像素比超过 1.75 时仍按 1.75', 1920, 945, 3],
+  ]) {
+    const before = await state();
+    await v.evaluate(() => (window.seen = new Map()));
+    await v.waitForTimeout(200);
+    await zoom(v, ...to);
+    await v.waitForTimeout(800);
+    const after = await state(), seen = await v.evaluate(() => { const all = [...window.seen.values()]; window.seen = null; return all; });
+    const lights = seen.map((s) => s.light), darkest = Math.min(...lights);
+    check(`${name}：画布跟着变`, after.width === after.want && after.width !== before.width, `画布宽 ${before.width} → ${after.width}，应为 ${after.want}`);
+    check(`${name}：不闪黑，停在原处`, seen.length > 10 && darkest > lights[0] * 0.9 && Math.abs(after.at - before.at) < 0.001 && after.clock === before.clock, `${seen.length} 帧，亮度 ${lights[0].toFixed(1)}，最暗 ${darkest.toFixed(1)}；位置 ${before.at.toFixed(4)} → ${after.at.toFixed(4)}`);
+  }
+  await v.close();
+}
+// 量不到显卡用时的浏览器，清晰度只降不升：在高像素比时降过，换到低像素比后要重新来过，不能一直糊着
+{
+  const v = await browser.newPage({ viewport: { width: 1097, height: 540 }, deviceScaleFactor: 1.75 });
+  await v.addInitScript(() => {
+    const get = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function (n) { return n === 'EXT_disjoint_timer_query_webgl2' ? null : get.call(this, n); };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (done) => raf((t) => (Number(document.documentElement.dataset.ratio) > 1 ? raf(done) : done(t))); // 清晰度高于 1 时只有 30 帧
+  });
+  await v.goto(URL);
+  await settled(v);
+  const ratio = () => v.evaluate(() => Number(document.documentElement.dataset.ratio));
+  await v.waitForFunction(() => Number(document.documentElement.dataset.ratio) <= 1, null, { timeout: 30000 });
+  await v.waitForTimeout(500);
+  const low = await ratio();
+  await zoom(v, 1920, 945, 1);
+  await v.waitForTimeout(1500);
+  const now = await ratio();
+  check('降过清晰度后缩小网页，不会一直糊着', low <= 1 && now === 1, `${low} → ${now}`);
+  await v.close();
+}
+
 for (const [name, breakIt] of [
   ['着色器编译失败', () => {
     const get = WebGL2RenderingContext.prototype.getProgramParameter;
