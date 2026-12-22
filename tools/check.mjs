@@ -48,20 +48,27 @@ for (const at of [cut - 0.04, cut - 0.0004, cut + 0.0004, cut + 0.04]) {
 check(`${name}从全黑里切换`, around[1] < 12 && around[2] < 12 && around[0] > 60 && around[3] > 60, around.join(' → '));
 }
 
-const shotAt = async (at) => {
-  await page.evaluate((y) => scrollTo(0, y), max * at);
-  await page.waitForTimeout(2000);
-  const png = (await page.screenshot()).toString('base64');
-  return page.evaluate(async (src) => {
-    const im = new Image(); im.src = 'data:image/png;base64,' + src; await im.decode();
-    const c = new OffscreenCanvas(64, 36).getContext('2d'); c.drawImage(im, 0, 0, 64, 36);
-    return [...c.getImageData(0, 0, 64, 36).data];
-  }, png);
-};
+// 只量切换本身，先把另外两样会变的定住，否则同一位置连拍两次也不一样：
+// 热气和颗粒自己会动（差 1～3），用「减少动态效果」定住；显卡忙时清晰度会自动降（差 0.5～0.8），像素比 0.5 已经低于下限，不会再降
 {
+  const calm = await browser.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 0.5, reducedMotion: 'reduce' });
+  await calm.goto(URL);
+  await settled(calm);
+  const length = await bottom(calm);
+  const shotAt = async (at) => {
+    await calm.evaluate((y) => scrollTo(0, y), length * at);
+    await calm.waitForTimeout(500);
+    const png = (await calm.screenshot()).toString('base64');
+    return calm.evaluate(async (src) => {
+      const im = new Image(); im.src = 'data:image/png;base64,' + src; await im.decode();
+      const c = new OffscreenCanvas(64, 36).getContext('2d'); c.drawImage(im, 0, 0, 64, 36);
+      return [...c.getImageData(0, 0, 64, 36).data];
+    }, png);
+  };
   const a = await shotAt(16 / SCREENS - 0.0003), b = await shotAt(16 / SCREENS + 0.0003);
   const off = a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
-  check('掰开→天亮看不出切换', off < 2, `平均差 ${off.toFixed(2)} / 255`);
+  check('掰开→天亮看不出切换', off < 0.5, `平均差 ${off.toFixed(2)} / 255`);
+  await calm.close();
 }
 
 await page.evaluate((y) => scrollTo(0, y), max * 0.55);
