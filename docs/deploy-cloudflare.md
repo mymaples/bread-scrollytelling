@@ -70,6 +70,31 @@ npm run build
 
 再在 `.gitignore` 里加一行 `.wrangler`。这是工具的缓存文件夹，不该进代码仓库。
 
+### 缓存多久
+
+Cloudflare 默认让浏览器每次都先问文件有没有更新。脚本和样式的文件名带内容哈希，内容一变文件名就变，不用每次都问，所以单独设成缓存一年：
+
+| 文件 | `Cache-Control` | 效果 |
+|---|---|---|
+| `/assets/` 里的脚本和样式 | `public, max-age=31536000, immutable` | 老访客直接用本地的，不发请求 |
+| HTML、字体、静态图 | `public, max-age=0, must-revalidate`（默认值） | 更新后读者马上看到 |
+
+规则写在 `dist/_headers` 里，Cloudflare 发布时会读它，不会当成网页文件公开。这个文件由 `vite.config.ts` 在构建时生成，不用手写。
+
+规则里逐个列出文件名，没有写成 `/assets/*`。用 `/assets/*` 的话，找不到文件时的 404 也会缓存一年。发布后各地同步有先后，读者可能拿到新网页，却从还没更新的地方请求新脚本，得到 404。浏览器记住这个 404 后，普通刷新也没用，这个读者就一直只能看到静态图。
+
+发布前可以在本地确认。先启动预览：
+
+```powershell
+npx wrangler dev
+```
+
+再开一个窗口检查响应头，六项都是「通过」就对了：
+
+```powershell
+node tools/check-cache.mjs
+```
+
 ## 6. 发布
 
 ```powershell
@@ -86,9 +111,17 @@ curl.exe -I https://bread.mymaples.com
 
 看到 `200 OK` 就是正常。然后用无痕窗口和手机各打开一次，从头滑到尾。
 
+再检查线上的缓存设置：
+
+```powershell
+$env:URL = 'https://bread.mymaples.com/'; node tools/check-cache.mjs; Remove-Item Env:URL
+```
+
 ## 遇到过的问题
 
 **刚发布就返回 500「Script not found」。** 这是 Cloudflare 还在同步，这次约 40 秒后自己恢复了。先等一两分钟，仍然报错再查原因。
+
+**`wrangler dev` 报「SQLITE_CANTOPEN」。** 在 Git Bash 里启动才会这样，它的 `TMPDIR` 是 Unix 写法的路径，Wrangler 读不懂。改用 PowerShell 就好。
 
 ## 常用命令
 
@@ -118,3 +151,5 @@ npx wrangler delete                    # 删除这个 Worker，网站会下线�
 
 - [Workers 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 - [静态资源的费用和限制](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)
+- [静态资源的响应头](https://developers.cloudflare.com/workers/static-assets/headers/)
+- [发布期间新旧版本混用](https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/)
