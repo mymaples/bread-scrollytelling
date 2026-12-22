@@ -10,6 +10,18 @@
   <link rel="preload" href="/fonts/serif-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/src/style.css">
   <noscript><style>#stage{position:static;height:auto}#track{height:auto}canvas,#clock,#again{display:none}.cap{position:static;opacity:1;margin:20vh auto}.cap .still{display:block}</style></noscript>
+  <script>
+    // 主脚本没跑起来（下载失败，或浏览器太旧读不懂）：改用静态图。模块脚本一定先于这个事件执行，所以下载慢不会误判
+    addEventListener('DOMContentLoaded', function () {
+      var root = document.documentElement;
+      if (root.classList.contains('running')) return;
+      root.classList.add('no-gl');
+      document.getElementById('again').onclick = function () {
+        scrollTo(0, 0);
+        document.querySelector('h1').focus({ preventScroll: true });
+      };
+    });
+  </script>
 </head>
 <body>
   <main id="track">

@@ -1,5 +1,6 @@
 // 验收检查：node tools/check.mjs   （需要先启动 npm run dev 或 npm run preview，用 URL= 指定地址）
 import { chromium } from 'playwright-core';
+import { captionsShown, stillsShown } from './shown.mjs';
 
 const URL = process.env.URL ?? 'http://127.0.0.1:5173/';
 const GPU = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
@@ -133,15 +134,6 @@ check('3D 正常时不下载静态图', await page.evaluate(() => !performance.g
 check('用上了打包的字体', await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').length === 2; }));
 check('没有脚本错误', errors.length === 0, errors.join(' | ').slice(0, 400));
 
-const captionsShown = (p) => p.evaluate(() => [...document.querySelectorAll('.cap')].every((c) => {
-  const r = c.getBoundingClientRect();
-  return getComputedStyle(c).opacity === '1' && r.height > 0 && getComputedStyle(c).position === 'static';
-}));
-const stillsShown = (p) => p.evaluate(async () => {
-  const all = [...document.querySelectorAll('.still')];
-  for (const i of all) { i.loading = 'eager'; await i.decode(); }
-  return all.length === 6 && all.every((i) => i.naturalWidth > 0 && i.getBoundingClientRect().height > 0);
-});
 await page.evaluate(() => document.querySelector('#scene').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
 await page.waitForTimeout(800);
 check('显卡中断后显示文字', await captionsShown(page));

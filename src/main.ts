@@ -18,6 +18,7 @@ const pinned = (() => {
 })();
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const root = document.documentElement;
+root.classList.add('running'); // 告诉 index.html 里的兜底脚本：不用换成静态图
 const canvas = document.querySelector<HTMLCanvasElement>('#scene')!;
 const track = document.querySelector<HTMLElement>('#track')!;
 const clock = document.querySelector<HTMLElement>('#clock')!;
