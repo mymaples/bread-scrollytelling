@@ -7,6 +7,7 @@ import { follow } from './motion';
 import { createOven } from './oven';
 import { createPicture } from './picture';
 import { rewind } from './rewind';
+import { easeOff, FRAME, sharp, type Sharpness } from './sharpness';
 import type { Shot, Stage } from './stage';
 import { benchState, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
 
@@ -90,23 +91,24 @@ function start(renderer: THREE.WebGLRenderer) {
   const view: Shot = { eye: new THREE.Vector3(), look: new THREE.Vector3() };
   let trackHeight = track.offsetHeight, kept = goal();
   let shown = kept, speed = 0, drawn = -1, last = performance.now(), sum = 0, count = 0;
-  let slow = 0;
-  const scales = new Map<THREE.Scene, number>(); // 每个场景轻重不同，各自记住合适的清晰度
+  let normal = FRAME; // 这台设备不受显卡拖累时，一帧要几毫秒
+  const scales = new Map<THREE.Scene, Sharpness>(); // 每个场景轻重不同，各自记住合适的清晰度
   let born = Infinity; // 第一帧画完的时刻
   let settled = Infinity; // 各幕都准备好的时刻
 
   /** 掉帧就把场景画得小一点再放大，有余力再加回来：先保流畅，再保清晰 */
   const tune = (scene: THREE.Scene, now: number) => {
-    const ms = sum / count, scale = scales.get(scene) ?? 1, cost = picture.cost, floor = Math.min(1, 0.8 / ratio);
+    const ms = sum / count, level = scales.get(scene) ?? sharp(), { scale } = level, cost = picture.cost, floor = Math.min(1, 0.8 / ratio);
     sum = count = 0;
     root.dataset.ms = ms.toFixed(1);
     root.dataset.ratio = (ratio * scale).toFixed(2);
     if (!(now - settled > 1500)) return; // 刚启动时的卡顿不算
     if (cost === null) { // 量不到显卡用时，只能等掉了帧再降
-      slow = ms > 19 ? slow + 1 : 0;
-      if (slow >= 3) scales.set(scene, Math.max(floor, scale - 0.05));
-    } else if (cost > 14) scales.set(scene, Math.max(floor, Math.min(scale - 0.02, scale * Math.sqrt(13 / cost)))); // 快到 16.7 毫秒的上限了，赶在掉帧前降
-    else if (cost < 11) scales.set(scene, Math.min(1, scale + 0.01)); // 一点点加回来，看不出变化
+      const eased = easeOff(level, ms, normal, floor);
+      scales.set(scene, eased.next);
+      normal = eased.normal;
+    } else if (cost > 14) scales.set(scene, sharp(Math.max(floor, Math.min(scale - 0.02, scale * Math.sqrt(13 / cost))))); // 快到 16.7 毫秒的上限了，赶在掉帧前降
+    else if (cost < 11) scales.set(scene, sharp(Math.min(1, scale + 0.01))); // 一点点加回来，看不出变化
   };
 
   const frame = (now: number) => {
@@ -134,7 +136,7 @@ function start(renderer: THREE.WebGLRenderer) {
       return;
     }
     if (++count >= 8) tune(stage.scene, now);
-    picture.scale = scales.get(stage.scene) ?? 1;
+    picture.scale = scales.get(stage.scene)?.scale ?? 1;
     const dark = stage.update(local, now / 1000);
     stage.aim(local, aspect, camera.fov, view);
     camera.position.copy(view.eye);

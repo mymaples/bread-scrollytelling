@@ -189,6 +189,26 @@ await tab.waitForTimeout(2500);
 check('切走再回来不会变糊', sharp === (await tab.evaluate(() => document.documentElement.dataset.ratio)), sharp);
 await tab.close();
 
+// iPhone 低电量模式：量不到显卡用时，动画限制在 30 帧
+{
+  const saver = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 });
+  await saver.addInitScript(() => {
+    const get = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function (n) { return n === 'EXT_disjoint_timer_query_webgl2' ? null : get.call(this, n); };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (done) => raf(() => raf(done));
+  });
+  await saver.goto(URL);
+  await settled(saver);
+  const read = () => saver.evaluate(() => ({ ratio: Number(document.documentElement.dataset.ratio), ms: Number(document.documentElement.dataset.ms) }));
+  const from = await read();
+  let lowest = from.ratio;
+  for (let i = 0; i < 40; i++) { await saver.waitForTimeout(500); lowest = Math.min(lowest, (await read()).ratio); }
+  const to = await read();
+  check('限制 30 帧时不会变糊', from.ratio === 1.75 && to.ratio === from.ratio && to.ms > 30, `${from.ratio} → 最低 ${lowest} → ${to.ratio}，${to.ms} 毫秒/帧`);
+  await saver.close();
+}
+
 for (const [name, breakIt] of [
   ['着色器编译失败', () => {
     const get = WebGL2RenderingContext.prototype.getProgramParameter;
