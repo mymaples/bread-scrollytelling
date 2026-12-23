@@ -9,7 +9,7 @@ body {
   color: #f7ecdc;
   font-family: "Four AM", "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
 }
-#track { position: relative; height: calc(var(--screens, 10) * 100vh); }
+#track { position: relative; height: calc(var(--screens, 19) * 100vh); }
 #stage { position: fixed; inset: 0 0 auto; height: 100vh; height: 100lvh; overflow: hidden; }
 #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 0.9s ease-out; }
 .ready #scene { opacity: 1; }

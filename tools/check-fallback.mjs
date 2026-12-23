@@ -1,13 +1,16 @@
 // 显卡中断后恢复、以及 3D 中途失败改成静态图时的检查：node tools/check-fallback.mjs   （地址同 check.mjs，不测帧率，所以几个页面同时跑）
-// 只跑一组：后面加上 位置、失败 或 恢复
-import { chromium } from 'playwright-core';
+// 只跑一组：后面加上 位置、失败、恢复 或 刷新
+// 各家浏览器恢复滚动位置的办法不一样，「刷新」可以再用和 Safari 同一套的引擎跑一次：前面加 ENGINE=webkit。它在 Windows 上跑不了 3D，只查静态图
+// 第一次用要先装：npx playwright-core install webkit
+import * as engines from 'playwright-core';
 import { captionsShown, stillsShown } from './shown.mjs';
 
 const URL = process.env.URL ?? 'http://127.0.0.1:5173/';
 const SCREENS = 18, START = { bench: 0, oven: 7, tear: 12, dawn: 16 }, LENGTH = { bench: 7, oven: 5, tear: 4, dawn: 2 };
 let failed = 0;
 const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(ok ? '通过' : '失败', name, detail); };
-const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const ENGINE = process.env.ENGINE ?? 'chromium';
+const browser = await engines[ENGINE].launch(ENGINE === 'chromium' ? { channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] } : { headless: true });
 
 const PAGES = Number(process.env.PAGES ?? 6); // 同时开几个页面
 const only = process.argv[2];
@@ -46,17 +49,20 @@ const spy = () => {
     return extension.call(this, name);
   };
 };
-const open = async (options = {}, fault) => {
+const open = async (options = {}, fault, setUp = () => {}) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce', ...options });
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e?.message ?? e))); // 没人接的 Promise 错误也会到这里
   await page.addInitScript(spy);
   if (fault === 'start') await page.addInitScript(() => { delete window.ResizeObserver; }); // 这时画布已经连上显卡了
   if (fault) await page.addInitScript((f) => { window.fault = f; }, fault);
+  await setUp(page);
   await page.goto(URL);
   return page;
 };
 const has = (page, name, timeout = 60000) => page.waitForFunction((c) => document.documentElement.classList.contains(c), name, { timeout });
+const is = (page, name) => page.evaluate((c) => document.documentElement.classList.contains(c), name);
+const place = (page) => page.evaluate(() => ({ y: scrollY, long: document.documentElement.scrollHeight, clock: document.querySelector('#clock').textContent }));
 const scrollTo = async (page, scene, local) => {
   await page.evaluate((at) => scrollTo(0, at * (document.querySelector('#track').offsetHeight - innerHeight)), (START[scene] + local * LENGTH[scene]) / SCREENS);
   await page.waitForTimeout(300);
@@ -217,8 +223,6 @@ part(async () => {
 }
 
 // 恢复：显卡恢复后，画面从原处接着放
-const is = (page, name) => page.evaluate((c) => document.documentElement.classList.contains(c), name);
-const place = (page) => page.evaluate(() => ({ y: scrollY, long: document.documentElement.scrollHeight, clock: document.querySelector('#clock').textContent }));
 const drawn = (page) => page.evaluate(() => window.draws.before);
 /** 两张截图平均差多少（0 到 255）。黑屏时差 30 以上；几个页面同时跑，清晰度可能自动降一点，会差 1 左右 */
 const differ = (page, a, b) => page.evaluate(async (shots) => {
@@ -392,6 +396,163 @@ part(async () => {
   await has(page, 'ready', 20000).catch(() => {});
   const now = await page.evaluate(() => ({ y: scrollY, focus: document.activeElement.tagName }));
   check('回放途中中断又恢复：接着放到开头', now.y === 0 && now.focus === 'H1' && (await is(page, 'ready')) && !(await is(page, 'no-gl')), `${now.y}，焦点在 ${now.focus}`);
+  await page.close();
+});
+}
+// 刷新：静态图版本里刷新，无论这次是静态图还是 3D，都停在原来那一段
+if (!only || only === '刷新') {
+const TITLES = ['四点', '别催它', '只划一刀', '进炉', '最后一次长大', '开始变香', '再等一分钟', '听，它在响', '趁热', '天亮了'];
+/** sessionStorage.broken 有值时打不开 3D；第一次打开时是坏的 */
+const breakable = (page) => page.addInitScript(() => {
+  if (!sessionStorage.begun) sessionStorage.begun = sessionStorage.broken = 'yes';
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return kind === 'webgl2' && sessionStorage.broken ? null : get.call(this, kind, ...a); };
+});
+const noScript = (page) => page.route(/\/(src\/main\.ts|assets\/[^/]+\.js)/, (r) => r.fulfill({ status: 404, body: '' }));
+/** 静态图版：把一段的文字滚到屏幕中间 */
+const read = async (page, title) => {
+  await page.evaluate((t) => {
+    const words = [...document.querySelectorAll('section.cap')].find((c) => c.querySelector('h1,h2').textContent === t).querySelectorAll('h1,h2,p');
+    scrollTo(0, scrollY + (words[0].getBoundingClientRect().top + words[1].getBoundingClientRect().bottom) / 2 - innerHeight / 2);
+  }, title);
+  await page.waitForTimeout(100);
+};
+const refresh = async (page, name) => {
+  await page.reload();
+  await has(page, name, 20000);
+  await page.waitForTimeout(400);
+};
+const has3D = ENGINE === 'chromium', SCREENS_TO_TRY = [['电脑', 1440, 810], ['手机竖屏', 390, 844], ['手机横屏', 844, 390]];
+for (const [why, fault, setUp, screens] of [['打不开 3D', undefined, breakable, SCREENS_TO_TRY], ['主脚本下载失败', undefined, noScript, SCREENS_TO_TRY], ['每次都是准备途中才失败', 'shape', undefined, SCREENS_TO_TRY.slice(0, has3D ? 1 : 0)]]) {
+  for (const [screen, width, height] of screens) part(async () => {
+    const page = await open({ viewport: { width, height } }, fault, setUp), wrong = [];
+    await has(page, 'no-gl', 20000);
+    for (const title of TITLES) {
+      await read(page, title);
+      await refresh(page, 'no-gl');
+      const [now] = await onScreen(page);
+      if (now !== title) wrong.push(`「${title}」→「${now}」`);
+    }
+    await page.click('#again', { timeout: 2000 }).catch(() => {});
+    const again = await page.evaluate(() => scrollY === 0 && document.activeElement.tagName === 'H1');
+    check(`${screen}，${why}：在每一段刷新都停在同一段`, !wrong.length && !page.errors.length, [...wrong, ...page.errors].join(' ') || `${TITLES.length} 段`);
+    check(`${screen}，${why}：刷新后「从头再看一遍」能用`, again);
+    await page.close();
+  });
+}
+if (has3D) part(async () => {
+  const page = await open({}, undefined, breakable), wrong = [];
+  const mend = (ok) => page.evaluate((v) => { sessionStorage.broken = v; }, ok ? '' : 'yes');
+  await has(page, 'no-gl');
+  for (const title of TITLES) {
+    await read(page, title);
+    await mend(true);
+    await refresh(page, 'running');
+    const now = await reading(page);
+    // 时钟该在这一段说明露面和消失的时刻之间
+    const [clock, early, late] = await page.evaluate(async (t) => {
+      const { scene, from, to } = [...document.querySelectorAll('section.cap')].find((c) => c.querySelector('h1,h2').textContent === t).dataset;
+      const y = scrollY, start = { bench: 0, oven: 7, tear: 12, dawn: 16 }[scene], long = { bench: 7, oven: 5, tear: 4, dawn: 2 }[scene], times = [document.querySelector('#clock').textContent.slice(0, 5)];
+      for (const at of [Math.max(0, from), Math.min(1, to)]) {
+        scrollTo(0, ((start + at * long) / 18) * (document.querySelector('#track').offsetHeight - innerHeight));
+        await new Promise((done) => setTimeout(done, 200));
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); // 电脑忙时，0.2 秒里可能一帧都没画
+        times.push(document.querySelector('#clock').textContent.slice(0, 5));
+      }
+      scrollTo(0, y);
+      return times;
+    }, title);
+    if (now !== title || !(early <= clock && clock <= late) || (await is(page, 'no-gl'))) wrong.push(`「${title}」→「${now}」${clock}，应在 ${early} 到 ${late}`);
+    await mend(false);
+    await refresh(page, 'no-gl');
+  }
+  check('刷新后 3D 恢复正常：每一段都停在同一段，时钟对得上', !wrong.length && !page.errors.length, [...wrong, ...page.errors].join(' ') || `${TITLES.length} 段`);
+  await read(page, '趁热');
+  await mend(true);
+  await refresh(page, 'ready');
+  check('刷新后 3D 恢复正常：画面出来后还在原处', (await reading(page)) === '趁热', await reading(page));
+  await scrollTo(page, 'oven', 0.82);
+  const before = await place(page);
+  await refresh(page, 'ready');
+  check('之后在 3D 版里刷新：位置一点不变', JSON.stringify(await place(page)) === JSON.stringify(before), `${JSON.stringify(before)} → ${JSON.stringify(await place(page))}`);
+  await scrollTo(page, 'dawn', 1);
+  await page.click('#again');
+  await page.waitForTimeout(300);
+  check('刷新后回到 3D，「从头再看一遍」能用', await page.evaluate(() => scrollY === 0 && document.activeElement.tagName === 'H1'));
+  await page.close();
+});
+part(async () => {
+  const page = await open({}, undefined, breakable);
+  if (has3D) {
+    await page.evaluate(() => { sessionStorage.broken = ''; });
+    await refresh(page, 'running');
+    await scrollTo(page, 'tear', 0.24);
+    await page.evaluate(() => { sessionStorage.broken = 'yes'; });
+    await page.route(/woff2/, async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.continue(); }); // 下载慢时，换成静态图以后页面才加载完
+    await refresh(page, 'no-gl');
+    await page.unroute(/woff2/);
+    check('在 3D 版里刷新，这次却打不开 3D：停在同一段', (await onScreen(page))[0] === '听，它在响', (await onScreen(page)).join('、'));
+  }
+  await read(page, '趁热');
+  await page.goto('about:blank');
+  await page.goto(URL);
+  await has(page, 'no-gl');
+  await page.waitForTimeout(400);
+  check('从别处重新打开：从开头开始', (await page.evaluate(() => scrollY)) === 0, String(await page.evaluate(() => scrollY)));
+  await read(page, '趁热');
+  await page.goto('about:blank');
+  await page.goBack();
+  await has(page, 'no-gl');
+  await page.waitForTimeout(400);
+  check('去了别处再后退回来：停在同一段', (await onScreen(page))[0] === '趁热', (await onScreen(page)).join('、'));
+  await page.close();
+});
+for (const [why, setUp] of [['打不开 3D', breakable], ['主脚本下载失败', noScript]]) part(async () => { // 没有样式时排版完全不同，不能按那时的排版算位置
+  const page = await open({}, undefined, setUp), wrong = [];
+  await has(page, 'no-gl');
+  await page.route(/\.css/, async (r) => { await new Promise((done) => setTimeout(done, 1000)); await r.continue(); });
+  for (const title of ['只划一刀', '再等一分钟', '趁热']) {
+    await read(page, title);
+    await refresh(page, 'no-gl');
+    const [now] = await onScreen(page);
+    if (now !== title) wrong.push(`「${title}」→「${now}」`);
+  }
+  check(`样式下载慢，${why}：刷新后仍停在同一段`, !wrong.length && !page.errors.length, [...wrong, ...page.errors].join(' '));
+  await page.close();
+});
+part(async () => { // 网慢，页面还空着就又刷新一次
+  const page = await open({}, undefined, breakable), script = /\/(src\/main\.ts|assets\/[^/]+\.js)/;
+  await has(page, 'no-gl');
+  await read(page, '趁热');
+  await page.route(script, async (r) => { await new Promise((done) => setTimeout(done, 3000)); await r.continue().catch(() => {}); });
+  await page.reload({ waitUntil: 'commit' });
+  await page.waitForTimeout(800);
+  const blank = !(await is(page, 'running')) && !(await is(page, 'no-gl'));
+  await page.unroute(script);
+  await refresh(page, 'no-gl');
+  check('还没显示出来就又刷新：仍停在同一段', blank && (await onScreen(page))[0] === '趁热', (await onScreen(page)).join('、'));
+  await page.close();
+});
+for (const [why, fault, setUp] of [['打不开 3D', undefined, breakable], ['主脚本下载失败', undefined, noScript], ...(has3D ? [['3D 正常'], ['准备途中才失败', 'shape']] : [])]) part(async () => {
+  const page = await open({}, fault, setUp);
+  await has(page, why === '3D 正常' ? 'ready' : 'no-gl', 20000);
+  await page.waitForTimeout(400);
+  const y = await page.evaluate(() => scrollY);
+  check(`第一次打开，${why}：从开头开始`, y === 0, String(y));
+  if (why === '3D 正常') {
+    const [now, first] = await page.evaluate(() => { const t = document.querySelector('#track'), long = t.offsetHeight; t.style.removeProperty('--screens'); return [long, t.offsetHeight]; });
+    check('脚本运行前，页面就有正确的长度', now === first, `${first}，应为 ${now}`); // Safari 那时就恢复滚动位置，页面短了会停错地方
+  }
+  await page.close();
+});
+part(async () => { // 有些内嵌页面不许用 sessionStorage
+  const page = await open({}, undefined, async (p) => {
+    await p.addInitScript(() => { Object.defineProperty(window, 'sessionStorage', { get() { throw new Error('不许用'); } }); HTMLCanvasElement.prototype.getContext = () => null; });
+  });
+  await has(page, 'no-gl');
+  await read(page, '趁热');
+  await refresh(page, 'no-gl');
+  check('不许存东西时：照样能看，没有脚本错误', (await captionsShown(page)) && !page.errors.length, page.errors.join(' | '));
   await page.close();
 });
 }

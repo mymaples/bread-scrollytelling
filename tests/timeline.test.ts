@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { benchState, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, sceneAt, SLIT, tearState } from '../src/timeline';
+import { benchState, captionMiddle, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, sceneAt, SLIT, tearState } from '../src/timeline';
 
 const keys = ['crack', 'open', 'steam', 'flakes', 'push', 'dark'] as const;
 const benchKeys = ['flour', 'cloud', 'spread', 'slack', 'dawn', 'low', 'knife', 'uncut', 'dark'] as const;
@@ -138,4 +138,10 @@ test('离得最近的一段说明：正在显示的优先，没有时看离哪�
   expect(near('dawn', 0.2)).toBe(2); // 跨幕也按滚动的距离算
   expect(near('dawn', 0.22)).toBe(3);
   expect(near('dawn', 1)).toBe(3); // 结尾同时有两段，取前面的正文，不取脚注
+});
+
+test('一段说明的正中：第一段从开头算起，最后一段算到页面底', () => {
+  expect(captionMiddle({ scene: 'bench', from: -1, to: 0.19 })).toBeCloseTo(globalProgress('bench', 0.095));
+  expect(captionMiddle({ scene: 'oven', from: 0.2, to: 0.38 })).toBeCloseTo(globalProgress('oven', 0.29));
+  expect(captionMiddle({ scene: 'dawn', from: 0.42, to: 2 })).toBeCloseTo(globalProgress('dawn', 0.71));
 });

@@ -11,11 +11,36 @@
   <link rel="stylesheet" href="/src/style.css">
   <noscript><style>#stage{position:static;height:auto}#track{height:auto}canvas,#clock,#again{display:none}.cap{position:static;opacity:1;margin:20vh auto}.cap .still{display:block}</style></noscript>
   <script>
+    var root = document.documentElement;
+    // 在静态图版本里刷新时，浏览器会赶在换成静态图之前恢复位置，那时排版还是 3D 版的，位置全错。
+    // 所以离开时自己记下正在看第几段，回来再滚过去。3D 版仍由浏览器恢复
+    function leave() {
+      var still = root.classList.contains('no-gl'), caps = document.querySelectorAll('.cap'), middle = innerHeight / 2, least = Infinity, seen = 0;
+      if (!still && !root.classList.contains('running')) return; // 什么都还没显示就又刷新：上次记的继续留着
+      for (var i = 0; still && i < caps.length; i++) {
+        var box = caps[i].getBoundingClientRect(), away = Math.max(0, box.top - middle, middle - box.bottom);
+        if (away < least) { least = away; seen = i; }
+      }
+      try {
+        if (still && scrollY > 0) sessionStorage.setItem('caption', seen); // 就在页顶的不用记
+        else sessionStorage.removeItem('caption');
+        history.scrollRestoration = still ? 'manual' : 'auto';
+      } catch (e) {} // 有些内嵌页面不许存东西
+    }
+    addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) leave(); }); // 手机可能在后台直接关掉页面，不再通知
+    try {
+      var kept = performance.navigation.type && sessionStorage.getItem('caption'); // 0 是重新打开，从开头看起；刷新和后退不是 0
+      if (kept) root.dataset.caption = kept;
+    } catch (e) {}
     // 主脚本没跑起来（下载失败，或浏览器太旧读不懂）：改用静态图。模块脚本一定先于这个事件执行，所以下载慢不会误判
     addEventListener('DOMContentLoaded', function () {
-      var root = document.documentElement;
       if (root.classList.contains('running')) return;
       root.classList.add('no-gl');
+      if (kept) {
+        var box = document.querySelectorAll('.cap')[kept].getBoundingClientRect();
+        scrollTo(0, scrollY + box.bottom - innerHeight + Math.max(24, (innerHeight - box.height) / 2)); // 和 main.ts 的 textOnly 一样
+      }
       document.getElementById('again').onclick = function () {
         scrollTo(0, 0);
         document.querySelector('h1').focus({ preventScroll: true });
@@ -78,6 +103,8 @@
       <div id="clock" aria-hidden="true">04:00</div>
     </div>
   </main>
+  <!-- 下面这段内联脚本不能删，也不能留空：浏览器要等样式到了才会越过它。没有它，Safari 可能不等样式就运行主脚本，那时排版不对，恢复的位置全错 -->
+  <script>0</script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ import { createPicture, type Picture } from './picture';
 import { rewind } from './rewind';
 import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, lagging, MOST_PIXELS, sharp, type Sharpness } from './sharpness';
 import type { Shot, Stage } from './stage';
-import { benchState, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
+import { benchState, captionMiddle, captionNear, dawnState, formatClock, globalProgress, ovenState, progressFromScroll, ramp, sceneAt, SCENE_NAMES, SCREENS, tearState, type SceneName } from './timeline';
 
 const params = new URLSearchParams(location.search);
 /** 定格，截图用：?p=0.5 按全程算，?bench=0.5、?oven=0.5、?tear=0.5 按本幕算 */
@@ -28,14 +28,17 @@ const captions = [...document.querySelectorAll<HTMLElement>('.cap')].map((el) =>
 }));
 track.style.setProperty('--screens', String(SCREENS + 1));
 
-/** 改用静态图加文字。给了进度，就停在那时看的那一段：页面短了很多，原来的滚动距离对不上 */
-const textOnly = (at?: number) => {
+/** 改用静态图加文字，停在进度 at 时看的那一段：页面短了很多，原来的滚动距离对不上。还在开头就不用动 */
+const textOnly = (at: number) => {
   root.classList.add('no-gl');
-  if (at === undefined) return;
+  history.scrollRestoration = 'manual'; // 页面这时可能还没加载完，Chrome 加载完会再恢复一次位置
+  if (!at) return;
   const { bottom, height } = captions[captionNear(captions, at)].el.getBoundingClientRect();
   scrollTo(0, scrollY + bottom - innerHeight + Math.max(24, (innerHeight - height) / 2)); // 居中；比屏幕还高时，保证下面的文字露出来
 };
 const goal = () => pinned ?? progressFromScroll(scrollY, track.offsetHeight, innerHeight);
+// 上次是在静态图版本里离开的（index.html 记下了第几段）：滚到 3D 版的同一段。这次 3D 又失败的话，textOnly 也会停在这一段
+if (root.dataset.caption) scrollTo(0, captionMiddle(captions[Number(root.dataset.caption)]) * (track.offsetHeight - innerHeight));
 again.addEventListener('click', () => rewind(() => calm || root.classList.contains('no-gl'), document.querySelector('h1')!));
 const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done));
 
@@ -295,5 +298,5 @@ try {
 } catch (e) {
   console.warn('3D 画面无法启动，改为只显示文字', e);
   renderer?.forceContextLoss(); // 可能已经连上显卡才报错
-  textOnly();
+  textOnly(goal());
 }

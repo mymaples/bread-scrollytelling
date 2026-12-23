@@ -166,8 +166,18 @@ export function globalProgress(name: SceneName, local: number): number {
   return (before + clamp01(local) * SCENES[i].screens) / SCREENS;
 }
 
+/** 一段说明在本幕的哪一段进度里显示 */
+interface Span {
+  scene: SceneName;
+  from: number;
+  to: number;
+}
+
+/** 一段说明显示到正中时的全程进度 */
+export const captionMiddle = ({ scene, from, to }: Span): number => globalProgress(scene, (clamp01(from) + clamp01(to)) / 2);
+
 /** 离得最近的一段说明，返回第几段。正在显示的距离是 0；同时有几段时取前面的 */
-export function captionNear(captions: readonly { scene: SceneName; from: number; to: number }[], progress: number): number {
+export function captionNear(captions: readonly Span[], progress: number): number {
   const away = captions.map((c) => Math.max(0, globalProgress(c.scene, c.from) - progress, progress - globalProgress(c.scene, c.to)));
   return away.indexOf(Math.min(...away));
 }
