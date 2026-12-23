@@ -1,8 +1,8 @@
 // 单文件版本（发布到 claude.ai 用的那份）的检查：node tools/check-single.mjs   （不用启动服务器，会自己并一份到临时文件夹里查）
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { captionsShown, stillsShown } from './shown.mjs';
@@ -13,6 +13,23 @@ const dir = mkdtempSync(join(tmpdir(), 'four-am-')), file = join(dir, 'index.htm
 execFileSync(process.execPath, ['tools/inline.mjs', file], { stdio: ['ignore', 'ignore', 'inherit'] });
 const html = readFileSync(file, 'utf8');
 check('只有一个 HTML', readdirSync(dir).join() === 'index.html', `${readdirSync(dir).join('、')}，${(html.length / 1e6).toFixed(2)} MB`);
+
+{ // Git 在 Windows 上取出文件时，可能把换行符换成 CRLF：换成另一种再并一份，要一模一样。放在 tools/out 里，才找得到 node_modules
+  mkdirSync('tools/out', { recursive: true });
+  const copy = mkdtempSync(resolve('tools/out/eol-')), other = readFileSync('index.html', 'utf8').includes('\r\n') ? '\n' : '\r\n';
+  for (const name of ['index.html', 'src', 'public', 'vite.config.ts', 'tsconfig.json']) cpSync(name, join(copy, name), { recursive: true });
+  for (const name of ['index.html', 'vite.config.ts', ...readdirSync('src', { recursive: true }).filter((f) => /\.(ts|css)$/.test(f)).map((f) => join('src', f))]) {
+    writeFileSync(join(copy, name), readFileSync(join(copy, name), 'utf8').replace(/\r?\n/g, other));
+  }
+  let same = false, why = '';
+  try {
+    execFileSync(process.execPath, [resolve('tools/inline.mjs'), join(copy, 'single.html')], { cwd: copy, stdio: ['ignore', 'ignore', 'pipe'] });
+    same = readFileSync(join(copy, 'single.html'), 'utf8') === html;
+    if (!same) why = '能生成，但内容不同';
+  } catch (e) { why = String(e.stderr ?? e).match(/Error: .*/)?.[0] ?? String(e); }
+  check(`源文件的换行符是 ${other === '\n' ? 'LF' : 'CRLF'} 时，生成的一模一样`, same, why);
+  rmSync(copy, { recursive: true });
+}
 
 const open = async (args) => {
   const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'chrome', headless: true, args });
