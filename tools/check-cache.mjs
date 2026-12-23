@@ -13,7 +13,7 @@ const css = (await Promise.all(styles.map(async (p) => (await get(p)).text()))).
 const fonts = [...new Set([...css.matchAll(/url\(["']?(\/[^"')]+\.woff2)/g)].map((m) => m[1]))];
 
 for (const [name, paths, count, want] of [
-  ['脚本', linked.filter((p) => p.endsWith('.js')), 1, FOREVER],
+  ['脚本', linked.filter((p) => p.endsWith('.js')), 2, FOREVER], // 文字一份，3D 一份
   ['样式', styles, 1, FOREVER],
   ['网页', ['/'], 1, FRESH],
   ['字体', fonts, 2, FRESH],

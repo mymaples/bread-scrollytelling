@@ -39,7 +39,7 @@
       root.classList.add('no-gl');
       if (kept) {
         var box = document.querySelectorAll('.cap')[kept].getBoundingClientRect();
-        scrollTo(0, scrollY + box.bottom - innerHeight + Math.max(24, (innerHeight - box.height) / 2)); // 和 main.ts 的 textOnly 一样
+        scrollTo(0, scrollY + box.bottom - innerHeight + Math.max(24, (innerHeight - box.height) / 2)); // 和 page.ts 的 textOnly 一样
       }
       document.getElementById('again').onclick = function () {
         scrollTo(0, 0);
