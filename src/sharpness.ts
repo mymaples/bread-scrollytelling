@@ -1,4 +1,4 @@
-/** 决定画多清晰：画布有多大；量不到显卡用时的浏览器里，掉帧时降多少。纯函数，不碰画面。 */
+/** 决定画多清晰：画布有多大；量不到显卡用时的浏览器里，掉帧时降多少；慢到什么地步就不画了。纯函数，不碰画面。 */
 
 /** 画布最多画多少像素，相当于 2560×1440。光晕和合成按整块画布算，自动降清晰度管不到，4K 屏上不限制就掉帧 */
 export const MOST_PIXELS = 2560 * 1440;
@@ -38,4 +38,31 @@ export function easeOff(s: Sharpness, ms: number, normal: number, floor: number)
   if (s.scale > floor) return { next: { ...s, slow, before, scale: Math.max(floor, s.scale - 0.05) }, normal };
   if (ms < before * 0.9 || s.from - floor < 0.15) return { next: sharp(s.scale), normal }; // 确实有用，或者降得太少、说明不了什么
   return { next: sharp(s.from), normal: Math.max(before, ms) };
+}
+
+const CRAWL = 100; // 平均一帧超过这么多毫秒（不到 10 帧），就没法看了
+const HOPE = 4000; // 连续这么多毫秒都没法看，才动手
+const HITCH = 1000; // 一帧最多算这么多毫秒：切走标签页、偶尔卡住一下，不能只凭一帧就下结论
+
+/** 一段没法看的时间：从某一帧起，到现在平均不到 10 帧。中途快起来，拉平了就清零 */
+export interface Crawling {
+  time: number;
+  frames: number;
+}
+
+export const NOT_CRAWLING: Crawling = { time: 0, frames: 0 };
+
+/** 又过了一帧，隔了 ms 毫秒。要看平均：软件渲染时，慢帧中间会夹着几个很快的 */
+export function crawl(c: Crawling, ms: number): Crawling {
+  const time = c.time + Math.min(ms, HITCH), frames = c.frames + 1;
+  return time > frames * CRAWL ? { time, frames } : NOT_CRAWLING;
+}
+
+/**
+ * 刚过的一帧隔了 ms 毫秒，该怎么办：wait 再看看；blur 降到最糊试试；quit 改用静态图。
+ * 就算用时全花在像素上，降到最糊也不到 10 帧，就不用试了。这一帧不慢时先不动：可能刚卡完，已经好了，只是平均还没拉回来。
+ */
+export function rescue(c: Crawling, ms: number, scale: number, floor: number): 'wait' | 'blur' | 'quit' {
+  if (c.time < HOPE || ms <= CRAWL) return 'wait';
+  return (c.time / c.frames) * Math.min(1, floor / scale) ** 2 > CRAWL ? 'quit' : 'blur';
 }

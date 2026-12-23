@@ -8,7 +8,7 @@ import { follow } from './motion';
 import { createOven } from './oven';
 import { calm, canvas, goal, nextFrame, params, place, root, showText, textOnly } from './page';
 import { createPicture, type Picture } from './picture';
-import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, lagging, MOST_PIXELS, sharp, type Sharpness } from './sharpness';
+import { canvasRatio, crawl, easeOff, FEWER_PIXELS, FRAME, lagging, MOST_PIXELS, NOT_CRAWLING, rescue, sharp, type Sharpness } from './sharpness';
 import type { Shot, Stage } from './stage';
 import { ramp, sceneAt, SCENE_NAMES, type SceneName } from './timeline';
 
@@ -47,6 +47,7 @@ function start(first: THREE.WebGLRenderer) {
     scales.clear();
     showing = false;
     waking = 0;
+    crawling = NOT_CRAWLING;
     settled = Infinity;
     root.classList.remove('ready', 'settled');
   };
@@ -96,13 +97,17 @@ function start(first: THREE.WebGLRenderer) {
   let waking = 0; // 停过之后刚开始画，还有几帧不算数
   let normal = FRAME; // 这台设备不受显卡拖累时，一帧要几毫秒
   const scales = new Map<THREE.Scene, Sharpness>(); // 每个场景轻重不同，各自记住合适的清晰度
+  let initial = sharp(); // 还没记住的场景从这里开始
+  let crawling = NOT_CRAWLING; // 是不是慢得没法看，已经多久了
+  let blurred = false; // 因为太慢，降到最糊试过了。只试一次：显卡不忙时清晰度会慢慢加回来，不能反复降、一直不换
   let showing = false; // 画面亮出来了没有
   let opened = Infinity; // 第一次亮出来的时刻
   let settled = Infinity; // 各幕都准备好的时刻
 
+  const lowest = () => Math.min(1, 0.8 / ratio);
   /** 掉帧就把场景画得小一点再放大，有余力再加回来：先保流畅，再保清晰 */
   const tune = (scene: THREE.Scene, now: number) => {
-    const ms = sum / count, level = scales.get(scene) ?? sharp(), { scale } = level, cost = picture.cost, floor = Math.min(1, 0.8 / ratio);
+    const ms = sum / count, level = scales.get(scene) ?? initial, { scale } = level, cost = picture.cost, floor = lowest();
     sum = count = 0;
     root.dataset.ms = ms.toFixed(1);
     root.dataset.ratio = (ratio * scale).toFixed(2);
@@ -121,14 +126,26 @@ function start(first: THREE.WebGLRenderer) {
     for (const [s, { scale }] of scales) scales.set(s, sharp(Math.min(1, (scale * before) / ratio))); // 场景实际画的大小不变
   };
 
+  /** 慢得没法看，等不及一点点降了：所有场景直接降到最糊 */
+  const blur = () => {
+    crawling = NOT_CRAWLING;
+    blurred = true;
+    most = FEWER_PIXELS;
+    resize();
+    scales.clear();
+    initial = sharp(lowest());
+  };
+
   const frame = (now: number) => {
-    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    const gap = now - last, dt = Math.min(0.1, Math.max(0, gap / 1000));
     sum += dt * 1000; // 用夹过的值：切走标签页的时间不算
     last = now;
     if (density !== devicePixelRatio) { // 缩放了网页，或换了显示器。页面尺寸可能没变，ResizeObserver 不一定会通知，所以每帧看一眼
       density = devicePixelRatio;
       most = MOST_PIXELS;
       scales.clear(); // 清晰度是按旧像素比试出来的，留着会一直糊
+      initial = sharp();
+      blurred = false;
       resized = true;
     }
     if (resized && waited === null) resize();
@@ -146,6 +163,12 @@ function start(first: THREE.WebGLRenderer) {
     }
     if (now > settled) steady += dt;
     const { name, local } = sceneAt(shown), stage = stages[name];
+    if (showing) { // 没有显卡加速时要靠处理器硬算，后台一两分钟都准备不完，所以画面一出来就开始看
+      crawling = crawl(crawling, gap);
+      const next = rescue(crawling, gap, (stage && scales.get(stage.scene) || initial).scale, lowest());
+      if (next === 'quit' || (next === 'blur' && blurred)) return giveUp('设备太慢');
+      if (next === 'blur') blur();
+    }
     if (!stage) { // 这一幕还没准备好：先留黑
       renderer.setRenderTarget(null);
       renderer.clear();
@@ -162,7 +185,7 @@ function start(first: THREE.WebGLRenderer) {
       if (!--waking) picture.timing = true;
       same = sum = count = 0;
     } else if (++count >= 8) tune(stage.scene, now);
-    const scale = scales.get(stage.scene)?.scale ?? 1;
+    const { scale } = scales.get(stage.scene) ?? initial;
     if (scale !== picture.scale) same = 0;
     picture.scale = scale;
     same++;
@@ -236,7 +259,10 @@ function start(first: THREE.WebGLRenderer) {
     }
   };
 
-  document.addEventListener('visibilitychange', () => (same = 0)); // 切走再回来，浏览器可能已经丢掉了画好的那一张：重新画
+  document.addEventListener('visibilitychange', () => {
+    same = 0; // 切走再回来，浏览器可能已经丢掉了画好的那一张：重新画
+    crawling = NOT_CRAWLING;
+  });
   canvas.addEventListener('webglcontextlost', pause);
   canvas.addEventListener('webglcontextrestored', resume);
   const loop = (now: number) => { // 不用 renderer.setAnimationLoop：在回调里停不掉它，会一直空转

@@ -1,5 +1,5 @@
 // 显卡中断后恢复、以及 3D 中途失败改成静态图时的检查：node tools/check-fallback.mjs   （地址同 check.mjs，不测帧率，所以几个页面同时跑）
-// 只跑一组：后面加上 位置、失败、恢复 或 刷新
+// 只跑一组：后面加上 位置、失败、恢复、太慢 或 刷新
 // 各家浏览器恢复滚动位置的办法不一样，「刷新」可以再用和 Safari 同一套的引擎跑一次：前面加 ENGINE=webkit。它在 Windows 上跑不了 3D，只查静态图
 // 第一次用要先装：npx playwright-core install webkit
 import * as engines from 'playwright-core';
@@ -25,10 +25,22 @@ const run = async (job) => {
 const jobs = [];
 const part = (job) => jobs.push(run(job));
 
-/** 数绘制调用；window.fault 可以随时让 3D 出错；window.away 为真时像切到后台一样，不再给新的一帧 */
+/** 数绘制调用；window.fault 可以随时让 3D 出错；window.away 为真时像切到后台一样，不再给新的一帧；window.pace 返回几，就隔几毫秒才给一帧 */
 const spy = () => {
   const raf = window.requestAnimationFrame.bind(window);
-  const back = (f) => raf((now) => (window.away ? back(f) : f(now)));
+  let seen = 0, slot = 0, due = true;
+  const skip = (now) => {
+    if (window.away) return true;
+    if (!window.pace) return false;
+    if (now !== seen) { // 同一帧里的几个回调，要给就都给
+      const next = Math.floor(now / window.pace());
+      due = next !== slot;
+      slot = next;
+      seen = now;
+    }
+    return !due;
+  };
+  const back = (f) => raf((now) => (skip(now) ? back(f) : f(now)));
   window.requestAnimationFrame = back;
   const gl = WebGL2RenderingContext.prototype;
   window.draws = { before: 0, after: 0 };
@@ -49,8 +61,8 @@ const spy = () => {
     return extension.call(this, name);
   };
 };
-const open = async (options = {}, fault, setUp = () => {}) => {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce', ...options });
+const open = async (options = {}, fault, setUp = () => {}, from = browser) => {
+  const page = await from.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce', ...options });
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e?.message ?? e))); // 没人接的 Promise 错误也会到这里
   await page.addInitScript(spy);
@@ -556,6 +568,82 @@ part(async () => { // 有些内嵌页面不许用 sessionStorage
   await page.close();
 });
 }
+// 太慢：几秒都不到 10 帧才改用静态图
+if (!only || only === '太慢') {
+const paced = (page, pace) => page.addInitScript(`window.pace = ${pace}`);
+part(async () => {
+  const page = await open({ reducedMotion: 'no-preference' }, undefined, (p) => paced(p, () => 33));
+  await has(page, 'ready');
+  for (let i = 0; i < 3; i++) { // 准备途中卡几下
+    await page.evaluate(() => { const t = performance.now(); while (performance.now() - t < 1500); });
+    await page.waitForTimeout(500);
+  }
+  const jammed = await is(page, 'no-gl');
+  for (let i = 0; i < 3; i++) { // 切走再回来几次
+    await page.evaluate(() => { window.away = true; });
+    await page.waitForTimeout(4500);
+    await page.evaluate(() => { window.away = false; });
+    await page.waitForTimeout(500);
+  }
+  const back = await is(page, 'no-gl');
+  await page.waitForTimeout(6000);
+  check('30 帧的设备，启动时卡几下：仍是 3D', !jammed);
+  check('30 帧的设备，切走再回来：仍是 3D', !back);
+  check('30 帧的设备，稳定放着：仍是 3D', !(await is(page, 'no-gl')) && !page.errors.length, page.errors.join(' | '));
+  await page.close();
+});
+part(async () => { // 高清屏的旧手机：全清晰度时 7 帧，降下来就有 30 帧。data-ratio 每 8 帧才更新一次
+  const page = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 }, undefined, (p) => paced(p, () => (Number(document.documentElement.dataset.ratio ?? 2) > 1 ? 140 : 33)));
+  await has(page, 'ready');
+  await page.waitForFunction(() => Number(document.documentElement.dataset.ratio) <= 1, null, { timeout: 10000 }).catch(() => {});
+  const ratio = await page.evaluate(() => document.documentElement.dataset.ratio);
+  await page.waitForTimeout(6000);
+  check('降了清晰度就不慢的手机：先降清晰度，仍是 3D', ratio === '0.80' && !(await is(page, 'no-gl')) && !(page.errors.length), `清晰度 ${ratio}`);
+  await page.close();
+});
+part(async () => { // 处理器太慢，降清晰度也没用
+  const page = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 }, undefined, (p) => paced(p, () => 140));
+  await has(page, 'ready');
+  const began = Date.now();
+  await scrollTo(page, 'bench', 0.54);
+  await has(page, 'no-gl', 20000).catch(() => {});
+  const took = Date.now() - began;
+  await page.waitForTimeout(500);
+  check('降了清晰度还是慢：改用静态图，停在原来那一段', took < 13000 && (await onScreen(page))[0] === '别催它', `${took} 毫秒，${(await onScreen(page)).join('、')}`);
+  await after('降了清晰度还是慢', page);
+});
+part(async () => { // 发热降频之类：全部准备好以后才变慢。显卡不忙，自动清晰度会一点点加回来，不能因此反复降、一直不换
+  const page = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, reducedMotion: 'no-preference' });
+  await has(page, 'settled');
+  await scrollTo(page, 'tear', 0.88);
+  await page.waitForTimeout(2500);
+  const before = await reading(page), began = Date.now();
+  await page.evaluate(() => { window.pace = () => 112; });
+  await has(page, 'no-gl', 20000).catch(() => {});
+  const took = Date.now() - began;
+  await page.waitForTimeout(500);
+  check('看到一半才变慢：改用静态图，停在原来那一段', took < 14000 && before === '趁热' && (await onScreen(page))[0] === before, `${took} 毫秒，「${before}」→「${(await onScreen(page)).slice(0, 2).join('、')}」`);
+  await page.close();
+});
+}
 await Promise.all(jobs);
 await browser.close();
+// 软件渲染会占满处理器，拖慢别的页面，所以等别的都跑完再单独开
+if (ENGINE === 'chromium' && (!only || only === '太慢')) {
+  const soft = await engines.chromium.launch({ channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await open({ viewport: { width: 1920, height: 945 }, reducedMotion: 'no-preference' }, undefined, (p) => p.addInitScript(() => { // 在页面里计时：软件渲染时，从外面问一次要等很久
+    window.at = {};
+    new MutationObserver(() => { for (const name of ['ready', 'no-gl']) if (document.documentElement.classList.contains(name)) window.at[name] ??= performance.now(); }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  }), soft);
+  const card = await page.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'); return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL); });
+  await has(page, 'ready');
+  await scrollTo(page, 'bench', 0.54);
+  await has(page, 'no-gl', 20000).catch(() => {});
+  await page.waitForTimeout(500);
+  const took = Math.round(await page.evaluate(() => window.at['no-gl'] - window.at.ready));
+  check('软件渲染：出画面后约 10 秒内改用静态图', card.includes('SwiftShader') && took < 12000, `${took} 毫秒，${card}`); // 平时 6 到 10 秒，电脑忙时会慢一点
+  check('软件渲染：停在读者看到的那一段', (await onScreen(page))[0] === '别催它', (await onScreen(page)).join('、'));
+  await after('软件渲染', page);
+  await soft.close();
+}
 process.exit(failed ? 1 : 0);

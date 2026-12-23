@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { canvasRatio, easeOff, FEWER_PIXELS, FRAME, sharp, type Sharpness } from '../src/sharpness';
+import { canvasRatio, crawl, easeOff, FEWER_PIXELS, FRAME, NOT_CRAWLING, rescue, sharp, type Sharpness } from '../src/sharpness';
 
 const FLOOR = 0.8 / 1.75; // 手机：像素比 1.75，最低降到 0.8
 
@@ -101,4 +101,56 @@ test('没超过上限的不变：1920×945、2560×1440 和手机', () => {
   expect(canvasRatio(1920, 945, 1.25)).toBe(1.25);
   expect(canvasRatio(2560, 1440, 1)).toBe(1);
   for (const [w, h] of [[390, 844], [844, 390], [430, 932]]) expect(canvasRatio(w, h, 3)).toBe(1.75);
+});
+
+/** 按顺序放完这些帧（毫秒）；一旦要动手就停，返回怎么办、放了多少毫秒 */
+const play = (gaps: number[], { scale = 1, floor = 0.8 } = {}) => {
+  let c = NOT_CRAWLING, at = 0;
+  for (const ms of gaps) {
+    c = crawl(c, ms);
+    at += ms;
+    const next = rescue(c, ms, scale, floor);
+    if (next !== 'wait') return { next, at };
+  }
+  return { next: 'wait', at };
+};
+const times = (n: number, ...gaps: number[]) => Array(n).fill(gaps).flat() as number[];
+
+test('软件渲染（1920×945 实测的帧间隔，中间夹着很快的几帧）：几秒内改用静态图', () => {
+  const { next, at } = play([3400, 750, 383, 50, 367, 750, 33, 367, 767, 33, 383, 817, 33, 400, 767, 50, 433, 850]);
+  expect(next).toBe('quit');
+  expect(at).toBeLessThan(8000);
+});
+
+test('稳定在 30 帧，或者只有 12 帧：一直不动', () => {
+  expect(play(times(3000, 33.3)).next).toBe('wait');
+  expect(play(times(1000, 83)).next).toBe('wait');
+});
+
+test('启动时卡几下，之后能放到 30 帧：不算', () => {
+  expect(play([...times(3, 3000), ...times(300, 33.3)]).next).toBe('wait');
+  expect(play(times(10, 3000, ...times(15, 33.3))).next).toBe('wait'); // 每半秒卡一次 3 秒
+});
+
+test('切走很久再回来：不算', () => {
+  expect(play(times(10, 600000, ...times(60, 33.3))).next).toBe('wait');
+});
+
+test('以前放得好好的，后来才变慢：照样算', () => {
+  const { next, at } = play([...times(3600, FRAME), ...times(100, 400)]);
+  expect(next).toBe('quit');
+  expect(at - 60000).toBeLessThan(5000);
+});
+
+test('高清屏上慢，但降到最糊有可能救回来：先降清晰度', () => {
+  expect(play(times(100, 125), { floor: FLOOR }).next).toBe('blur');
+});
+
+test('就算降到最糊也不到 10 帧：不用试，直接改用静态图', () => {
+  expect(play(times(100, 600), { floor: FLOOR }).next).toBe('quit');
+});
+
+test('已经最糊了还是慢：改用静态图', () => {
+  expect(play(times(100, 125), { scale: FLOOR, floor: FLOOR }).next).toBe('quit');
+  expect(play(times(100, 125), { scale: 1, floor: 1 }).next).toBe('quit'); // 低像素比的屏幕，本来就没得降
 });
