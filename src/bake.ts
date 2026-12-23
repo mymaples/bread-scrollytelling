@@ -2,20 +2,31 @@ import * as THREE from 'three';
 
 const WIDTH = 256;
 
+const abandoned = new WeakSet<THREE.WebGLRenderer>();
+
+/** 这个 renderer 不要了。只看显卡断没断不够：可能马上就恢复，旧的准备会接着跑，和新的抢着用显卡 */
+export const abandon = (renderer: THREE.WebGLRenderer): void => void abandoned.add(renderer);
+
 /** 准备途中每等一次就问一声：显卡中断了，或者已经改用静态图，就到此为止 */
 export function stopIfLost(renderer: THREE.WebGLRenderer): void {
-  if (renderer.getContext().isContextLost()) throw new Error('显卡已中断');
+  if (abandoned.has(renderer) || renderer.getContext().isContextLost()) throw new Error('显卡已中断');
 }
 
-/** 等显卡在后台编译好着色器再画，期间页面照常响应 */
+/**
+ * 等显卡在后台编译好着色器再画，期间页面照常响应。
+ * 不用 three 的 compileAsync：编译途中显卡断了又恢复，它会在后台报错，而且永远等不到结果。
+ */
 export async function compileFor(
   renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, target: THREE.WebGLRenderTarget,
 ): Promise<void> {
   renderer.setRenderTarget(target); // 着色器的输出格式取决于画到哪里
-  const compiled = renderer.compileAsync(scene, camera);
+  const materials = [...renderer.compile(scene, camera)];
   renderer.setRenderTarget(null);
-  await compiled;
-  stopIfLost(renderer);
+  const programs = materials.map((m) => (renderer.properties.get(m) as { currentProgram: { isReady(): boolean } }).currentProgram);
+  while (!programs.every((p) => p.isReady())) {
+    await new Promise((done) => setTimeout(done, 10));
+    stopIfLost(renderer);
+  }
 }
 
 export async function drawWhenReady(renderer: THREE.WebGLRenderer, scene: THREE.Scene, target: THREE.WebGLRenderTarget): Promise<void> {

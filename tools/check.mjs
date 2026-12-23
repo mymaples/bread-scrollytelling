@@ -143,7 +143,10 @@ check('没有脚本错误', errors.length === 0, errors.join(' | ').slice(0, 400
 
 await page.evaluate(() => document.querySelector('#scene').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
 await page.waitForTimeout(800);
-check('显卡中断后显示文字', await captionsShown(page));
+const [cap, lostClock, given] = await page.evaluate(() => [Math.max(...[...document.querySelectorAll('.cap')].map((c) => Number(c.style.opacity))), document.querySelector('#clock').checkVisibility(), document.documentElement.classList.contains('no-gl')]);
+check('显卡中断后先等着，文字和时钟还在', cap > 0.5 && lostClock && !given, `文字 ${cap}，${given ? '已改成静态图' : '还在等'}`);
+await page.waitForFunction(() => document.documentElement.classList.contains('no-gl'), null, { timeout: 10000 }).catch(() => {});
+check('显卡一直不恢复：显示文字', await captionsShown(page));
 
 const still = await browser.newPage({ viewport: { width: 800, height: 600 }, reducedMotion: 'reduce' });
 await still.goto(`${URL}?oven=0.7`);
