@@ -216,9 +216,10 @@ function start(first: THREE.WebGLRenderer) {
     }
   };
 
-  let noise: NoiseTextures | undefined; // 算一次要卡住页面半秒，而且不在显存里：重建时接着用
+  let noise: Promise<NoiseTextures> | undefined; // 要算好一会儿，而且不在显存里：重建时接着用，没算完也接着等
   const prepare = async (renderer: THREE.WebGLRenderer, picture: Picture) => {
-    const grain = (noise ??= makeNoiseTextures());
+    const grain = await (noise ??= makeNoiseTextures());
+    stopIfLost(renderer);
     let morning: ReturnType<typeof createMorning> | undefined; // 「掰开」和「天亮」共用一个场景，只建一次
     const makeMorning = () => (morning ??= createMorning(renderer, grain, calm, params.has('knife') ? 0 : 1));
     const make: Record<SceneName, () => Promise<Stage>> = {
