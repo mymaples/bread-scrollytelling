@@ -268,19 +268,31 @@ const fakeGpu = () => {
     return (window.slow ? (scene * 4 + c.width * c.height * 2) / 1e6 : 5) * 1e6;
   };
 };
-// 每帧记下画布宽度和亮度，看有没有闪黑
+// 每帧记下画布宽度和亮度，看有没有闪黑。画面不动就不重画，那些帧屏幕上还是原来那一张，不用记；清空了画布却没画的要记
 const watch = () => {
+  let touched = false;
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'clear']) {
+    const real = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function (...a) { touched = true; return real.apply(this, a); };
+  }
+  for (const side of ['width', 'height']) { // 一改画布大小就清空
+    const { get, set } = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side);
+    Object.defineProperty(HTMLCanvasElement.prototype, side, { configurable: true, get, set(v) { touched = true; set.call(this, v); } });
+  }
   const W = 64, H = 36, small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (done) => raf((t) => {
+    touched = false;
     done(t);
-    if (!window.seen) return;
+    if (!window.seen || !touched) return;
     const c = document.querySelector('#scene');
     small.clearRect(0, 0, W, H);
     small.drawImage(c, 0, 0, W, H);
     window.seen.set(t, { width: c.width, light: small.getImageData(0, 0, W, H).data.reduce((sum, v, i) => sum + (i % 4 < 3 ? v : 0), 0) / (W * H * 3) }); // 清空了却没画的一帧是透明的，亮度为 0
   });
 };
+/** 停住时已经不画了：让它再画一阵 */
+const redraw = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 {
   const v = await browser.newPage({ viewport: { width: 1920, height: 945 }, deviceScaleFactor: 1, reducedMotion: 'reduce' }); // 定住热气和颗粒，亮度才好比
   await v.addInitScript(watch);
@@ -301,6 +313,7 @@ const watch = () => {
   ]) {
     const before = await state();
     await v.evaluate(() => (window.seen = new Map()));
+    await redraw(v); // 先记下原来的亮度
     await v.waitForTimeout(200);
     await zoom(v, ...to);
     await v.waitForTimeout(800);
@@ -342,6 +355,7 @@ const watch = () => {
   const quick = await state();
   check('4K 显卡够快：画布保持 2560×1440', quick.size === '2560×1440', quick.size);
   await v.evaluate(() => { window.seen = new Map(); window.slow = true; });
+  await redraw(v);
   await v.waitForTimeout(3000);
   const eased = await state(), seen = await v.evaluate(() => { const all = [...window.seen.values()]; window.seen = null; return all; });
   const lights = seen.map((s) => s.light), darkest = Math.min(...lights), sizes = [...new Set(seen.map((s) => s.width))];

@@ -16,6 +16,8 @@ const makeRenderer = () => new THREE.WebGLRenderer({ canvas, antialias: false, p
 const PATIENCE = 5; // 显卡中断后等几秒，还不恢复就改用静态图
 const TRIES = 3; // 接连中断，最多重建几次
 const STEADY = 20; // 正常放了这么多秒，之前的中断就不算数了
+const WAKE = 16; // 停过之后显卡降了速，再画时头几帧偏慢：这么多帧不算数，免得误以为显卡吃力、把画面调糊
+const ENOUGH = 32; // 「减少动态效果」时，连续画了这么多帧都没变，就不再画。清晰度每 8 帧看一次，最多看 3 次才动一下，要等它调完：滚动时降了清晰度，不能停在糊的画面上
 
 function start(first: THREE.WebGLRenderer) {
   let stopped = false;
@@ -44,6 +46,7 @@ function start(first: THREE.WebGLRenderer) {
     lit.clear();
     scales.clear();
     showing = false;
+    waking = 0;
     settled = Infinity;
     root.classList.remove('ready', 'settled');
   };
@@ -74,6 +77,7 @@ function start(first: THREE.WebGLRenderer) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     resized = false;
+    same = 0;
     aspect = w / h;
     ratio = canvasRatio(w, h, density, most);
     renderer.setPixelRatio(ratio);
@@ -88,6 +92,8 @@ function start(first: THREE.WebGLRenderer) {
   const view: Shot = { eye: new THREE.Vector3(), look: new THREE.Vector3() };
   let shown = goal(), speed = 0, drawn = -1, last = performance.now(), sum = 0, count = 0;
   let strained = 0; // 场景已经降到最低，显卡还是吃力：连续几次
+  let same = 0; // 连续画了几帧没变的：位置、画布大小和清晰度都没动
+  let waking = 0; // 停过之后刚开始画，还有几帧不算数
   let normal = FRAME; // 这台设备不受显卡拖累时，一帧要几毫秒
   const scales = new Map<THREE.Scene, Sharpness>(); // 每个场景轻重不同，各自记住合适的清晰度
   let showing = false; // 画面亮出来了没有
@@ -145,15 +151,28 @@ function start(first: THREE.WebGLRenderer) {
       renderer.clear();
       return;
     }
-    if (++count >= 8) tune(stage.scene, now);
-    picture.scale = scales.get(stage.scene)?.scale ?? 1;
+    const moved = Math.abs(shown - drawn) > 1e-6;
+    if (moved || !(now - settled > 1500)) same = 0; // 还在准备，或者清晰度还没开始调
+    if (calm && same >= ENOUGH) { // 再画也是同一张，省电
+      waking = WAKE;
+      picture.timing = false;
+      return;
+    }
+    if (waking) {
+      if (!--waking) picture.timing = true;
+      same = sum = count = 0;
+    } else if (++count >= 8) tune(stage.scene, now);
+    const scale = scales.get(stage.scene)?.scale ?? 1;
+    if (scale !== picture.scale) same = 0;
+    picture.scale = scale;
+    same++;
     const dark = stage.update(local, now / 1000);
     stage.aim(local, aspect, camera.fov, view);
     camera.position.copy(view.eye);
     camera.lookAt(view.look);
     if (!lit.has(stage.scene)) lit.set(stage.scene, !showing || sceneAt(to).name !== name || dark > 0.5 ? -Infinity : now);
     const arrival = calm ? 1 : ramp(0, 700, now - lit.get(stage.scene)!);
-    if (Math.abs(shown - drawn) > 1e-6) {
+    if (moved) {
       stage.shadowLight.shadow.needsUpdate = true;
       drawn = shown;
     }
@@ -217,6 +236,7 @@ function start(first: THREE.WebGLRenderer) {
     }
   };
 
+  document.addEventListener('visibilitychange', () => (same = 0)); // 切走再回来，浏览器可能已经丢掉了画好的那一张：重新画
   canvas.addEventListener('webglcontextlost', pause);
   canvas.addEventListener('webglcontextrestored', resume);
   const loop = (now: number) => { // 不用 renderer.setAnimationLoop：在回调里停不掉它，会一直空转
